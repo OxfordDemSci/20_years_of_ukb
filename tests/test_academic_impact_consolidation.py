@@ -59,10 +59,10 @@ class AcademicImpactConsolidationTests(unittest.TestCase):
         self.assertFalse(any(o.get("output_type") == "error"
                              for c in self.cells.values() for o in c.get("outputs", [])))
 
-    def test_all_fifteen_distinct_figures_use_one_publishing_path(self):
-        self.assertEqual(self.source.count("Q.publish("), 15)
+    def test_all_fourteen_distinct_figures_use_one_publishing_path(self):
+        self.assertEqual(self.source.count("Q.publish("), 14)
         self.assertEqual(self.notebook["metadata"]["ukb_consolidation"]["refinement"]
-                         ["retained_figure_count"], 15)
+                         ["retained_figure_count"], 14)
         for duplicate in ("05_impact_map_", "07_citation_share_",
                           "09_footprint_quality_median_", "11_fastest_growing_"):
             self.assertNotIn(duplicate, self.source)
@@ -70,7 +70,7 @@ class AcademicImpactConsolidationTests(unittest.TestCase):
             "Q.whole_database_trends", "Q.publication_contribution",
             "Q.annual_growth_speed", "Q.activity_over_time",
             "Q.citation_measure_comparison", "Q.citation_cutoffs",
-            "Q.top_decile_pool", "Q.author_cohort_profile", "Q.author_fingerprint",
+            "Q.top_decile_pool", "Q.author_cohort_profile", "Q.author_fingerprint_table", "Q.publish_table",
             "Q.citation_overview", "Q.citation_concentration_and_cohorts",
             "NP.figure_main(D, save=False)",
             "NP.figure_si_impact_map(D, save=False)",

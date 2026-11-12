@@ -57,7 +57,11 @@ def test_supplementary_patent_heatmap_keeps_all_four_spines_after_export_styling
         rgba = image.to_rgba(image.get_array())
         np.testing.assert_array_equal(rgba[expected_mask], [[1., 1., 1., 1.]] * expected_mask.sum())
         assert not any(np.all(color == [1., 1., 1., 1.]) for color in rgba[~expected_mask])
-        assert {text.get_position() for text in ax.texts} == {(0, 0), (1, 0), (0, 1), (2, 1)}
+        values = {text.get_position() for text in ax.texts if text.get_text() != "-"}
+        assert values == {(0, 0), (1, 0), (0, 1), (2, 1)}
+        assert all(text.get_text().endswith("%") for text in ax.texts if text.get_text() != "-")
+        dashes = {text.get_position() for text in ax.texts if text.get_text() == "-"}
+        assert dashes == {(j, i) for i, j in zip(*np.nonzero(expected_mask))}
     np.testing.assert_array_equal(ax.images[0].get_array().data, frame.to_numpy())
     assert [label.get_text() for label in ax.get_xticklabels()] == frame.columns.tolist()
     assert ax.get_xlabel() == "Assignee country"

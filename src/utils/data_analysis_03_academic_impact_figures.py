@@ -340,67 +340,54 @@ def author_cohort_profile(author_summary, author_paper, cohort_order):
                    "author population analysed in the author-characteristics notebook.")
 
 
-def author_fingerprint(author_summary, impact_short="MNCS", top_n=24):
-    reference = author_summary[author_summary.showcase_paper_count >= 3]
-    if reference.empty:
-        reference = author_summary
+_FINGERPRINT_SPECS = [
+    ("showcase_paper_count", "Papers", "{:,.0f}"),
+    ("fractional_paper_credit", "Fractional\npapers", "{:.1f}"),
+    ("fractional_citation_credit", "Fractional\ncitations", "{:,.0f}"),
+    ("showcase_h_index", "UKB\nh-index", "{:,.0f}"),
+    ("mean_impact_metric", "Mean\n{impact_short}", "{:.2f}"),
+    ("fractional_top_decile_credit", "Top-decile\ncredit", "{:.2f}"),
+    ("leadership_share", "First/last\nshare", "{:.0%}"),
+    ("active_span_years", "Active span\n(years)", "{:.0f}"),
+]
+
+
+def author_fingerprint_table(author_summary, impact_short="MNCS", top_n=24):
+    """The leading authors' profiles as a manuscript table (formerly a heatmap).
+
+    Returns ``(values, display, caption)``: ``values`` holds the unformatted numbers
+    (written to CSV), ``display`` the same rows as formatted strings indexed by author,
+    in rank order, with two-line column headers joined by a newline.
+    """
     selected = author_summary.head(top_n)
-    specs = [
-        ("showcase_paper_count", "Papers", "{:,.0f}"),
-        ("fractional_paper_credit", "Fractional\npapers", "{:.1f}"),
-        ("fractional_citation_credit", "Fractional\ncitations", "{:,.0f}"),
-        ("showcase_h_index", "UKB\nh-index", "{:,.0f}"),
-        ("mean_impact_metric", f"Mean\n{impact_short}", "{:.2f}"),
-        ("fractional_top_decile_credit", "Top-decile\ncredit", "{:.2f}"),
-        ("leadership_share", "First/last\nshare", "{:.0%}"),
-        ("active_span_years", "Active span\n(years)", "{:.0f}"),
-    ]
-    rank_columns = []
-    for col, _, _ in specs:
-        measured = reference[col].replace([np.inf, -np.inf], np.nan)
-        ranks = measured.rank(pct=True, method="average")
-        if measured.nunique(dropna=True) == 1:
-            ranks = ranks.where(measured.isna(), .5)
-        rank_map = pd.Series(ranks.to_numpy(), index=reference.author_key)
-        rank_columns.append(selected.author_key.map(rank_map).to_numpy())
-    ranks = np.asarray(rank_columns).T
-    finite = ranks[np.isfinite(ranks)]
-    if not len(finite):
-        raise ValueError("No measured author percentiles are available.")
-    cmap = S.figure_colormap()
-    norm = Normalize(finite.min(), finite.max())
-    fig, ax = plt.subplots(figsize=S.figsize("standard"))
-    fig.subplots_adjust(left=.25, right=.90, bottom=.09, top=.95)
-    im = ax.pcolormesh(np.ma.masked_invalid(ranks), cmap=cmap, norm=norm,
-                      edgecolors="black", linewidth=S.stroke("edge"))
-    ax.set(ylim=(len(selected), 0), xlim=(0, len(specs)))
-    ax.set_xticks(np.arange(len(specs)) + .5, [s[1] for s in specs])
-    ax.set_yticks(np.arange(len(selected)) + .5, selected.author_name.fillna(""))
-    ax.tick_params(length=4)
-    ax.grid(False)
-    for i, (_, row) in enumerate(selected.iterrows()):
-        for j, (col, _, fmt) in enumerate(specs):
-            if pd.notna(row[col]):
-                rgba = cmap(norm(ranks[i, j])) if np.isfinite(ranks[i, j]) else (1, 1, 1, 1)
-                luminance = np.dot(rgba[:3], [.2126, .7152, .0722])
-                ax.text(j + .5, i + .5, fmt.format(row[col]), ha="center", va="center",
-                        fontsize=_style()["annot_fs"], color="white" if luminance < .5 else "black")
-    S.panel_label(ax, "A")
-    cb = fig.colorbar(im, ax=ax, fraction=.03, pad=.035)
-    S.style_colorbar(cb, "Percentile rank among recurrent authors")
-    cb.set_ticks(np.linspace(finite.min(), finite.max(), 5))
-    cb.ax.yaxis.set_major_formatter(mticker.PercentFormatter(1))
-    fig._ukb_tables = {
-        "fig_author_influence_fingerprint_top_authors.csv":
-            selected[["author_name", "ukb_influence_score"] + [s[0] for s in specs]]
-    }
-    return _finish(fig, "Multidimensional profiles of the 24 highest-ranked authors by "
-                   "the composite UK Biobank influence score, 2015-2025. Numbers are observed "
-                   "values; colours indicate metric-specific percentile ranks among authors "
-                   "with at least three papers, using the observed minimum and maximum. "
-                   "Missing ranks are uncoloured. Top-decile credit uses publication-year "
-                   "and field-specific thresholds. Author identities retain the legacy "
-                   "name-based fallback used in the cohort analysis.")
+    specs = [(col, label.format(impact_short=impact_short), fmt)
+             for col, label, fmt in _FINGERPRINT_SPECS]
+    values = selected[["author_name", "ukb_influence_score"] + [s[0] for s in specs]]
+    display = pd.DataFrame(
+        {label: [fmt.format(v) if pd.notna(v) else "" for v in selected[col]]
+         for col, label, fmt in specs},
+        index=pd.Index(selected.author_name.fillna("").to_numpy(), name="Author"))
+    caption = (f"Multidimensional profiles of the {len(selected)} highest-ranked authors by "
+               "the composite UK Biobank influence score, 2015-2025, listed in rank order. "
+               f"Mean {impact_short} is the author's mean field- and year-normalised "
+               "citation score. Fractional papers, citations and top-decile credit divide "
+               "each paper equally among its authors; top-decile credit uses "
+               "publication-year and field-specific thresholds. First/last share is the "
+               "author's first-author plus last-author papers divided by all their papers. "
+               "Author identities retain the legacy name-based fallback used in the "
+               "cohort analysis.")
+    return values, display, caption
+
+
+def publish_table(values, display, caption, stem, registry, *, title, label=None,
+                  csv_name=None):
+    """Write one manuscript table as CSV (raw values), Word and LaTeX (formatted)."""
+    registry.save_table(values, csv_name or f"{stem}.csv")
+    flat = display.rename(columns=lambda c: c.replace("\n", " "))
+    registry.save_word_table(flat, f"{stem}.docx", title=title, notes=[caption],
+                             column_weights=[2.2] + [1] * len(flat.columns))
+    registry.save_latex_table(display, f"{stem}.tex", caption=caption,
+                              label=label or f"tab:{stem}")
 
 
 def _single(*, aspect="landscape", bottom=.15, left=.12, ax=None):
@@ -703,23 +690,23 @@ def citation_concentration_and_cohorts(analysis_papers, CITATION_SNAPSHOT_YEAR=2
                    f"(A) {concentration_caption} (B) {cohort_caption}")
 
 
-def citation_survival(analysis_papers, *, ax=None):
-    metric_candidates = [
-        ("field_citation_ratio", "Field Citation Ratio", "FCR"),
-        ("relative_citation_ratio", "Relative Citation Ratio", "RCR"),
-        ("citations_per_year", "Citations per year", "annualised citations"),
-    ]
-    for metric_column, metric_label, metric_short in metric_candidates:
-        valid_metric = analysis_papers[metric_column].replace([np.inf, -np.inf], np.nan).dropna()
-        valid_metric = valid_metric[valid_metric.ge(0)]
-        if len(valid_metric) >= 100:
-            break
-    else:
-        raise ValueError("No citation impact metric has enough valid values.")
+def citation_survival(paper_scores, *, ax=None):
+    """Exceedance curve of the paper-level normalised citation score (``n_mncs``).
 
+    ``paper_scores`` is ``AI.paper_impact``'s table: each paper's citations divided by
+    the whole-database mean of its (publication year, L4 field) cell, averaged over its
+    fields. It is 03's own measure (D19 window, API snapshot), not the parquet's FCR,
+    which is all but absent for 2025. There is deliberately no fallback.
+    """
+    if "n_mncs" not in paper_scores.columns:
+        raise ValueError("paper_scores needs AI.paper_impact's n_mncs column.")
+    valid_metric = paper_scores["n_mncs"].replace([np.inf, -np.inf], np.nan).dropna()
+    valid_metric = valid_metric[valid_metric.ge(0)]
+    if len(valid_metric) < 100:
+        raise ValueError("Fewer than 100 papers carry a measured n_mncs.")
     positive_metric = valid_metric[valid_metric.gt(0)]
     if positive_metric.empty:
-        raise ValueError(f"{metric_label} has no positive values.")
+        raise ValueError("n_mncs has no positive values.")
 
     x_min = max(float(positive_metric.quantile(0.005)), 0.02)
     x_max = float(positive_metric.quantile(0.995))
@@ -728,11 +715,11 @@ def citation_survival(analysis_papers, *, ax=None):
 
     thresholds = [1, 2, 5, 10]
     threshold_summary = pd.DataFrame({
+        "metric": "n_mncs",
         "threshold": thresholds,
         "papers_at_or_above": [int(valid_metric.ge(value).sum()) for value in thresholds],
         "percent_at_or_above": [100 * valid_metric.ge(value).mean() for value in thresholds],
     })
-
 
     fig, ax = _single(ax=ax)
     ax.plot(x_grid, y_share, color=S.palette("navy"), lw=S.stroke("line"))
@@ -740,27 +727,40 @@ def citation_survival(analysis_papers, *, ax=None):
     visible = threshold_summary[threshold_summary.threshold.between(x_min, x_max)]
     ax.scatter(visible.threshold, visible.percent_at_or_above, s=85,
                color=S.palette("cream"), edgecolor="black", zorder=4)
+    # Each marker carries its own share, up and to the right, clear of the falling curve.
+    for r in visible.itertuples():
+        ax.annotate(f"\u2265{r.threshold:g}: {r.percent_at_or_above:.1f}%",
+                    (r.threshold, r.percent_at_or_above), xytext=(8, 8),
+                    textcoords="offset points", ha="left", va="bottom",
+                    fontsize=_style()["annot_fs"])
     ax.set(xscale="log", xlim=(x_min, x_max), ylim=(0, 103),
-           xlabel=metric_label + " (log scale)", ylabel="Publications at or above threshold (%)")
+           xlabel="Normalised citation score (MNCS, log scale)",
+           ylabel="Publications at or above threshold (%)")
+    S.grid_on(ax, which="major", alpha=.25)  # again, now x is log: no grid on a log axis
     ax.yaxis.set_major_formatter(mticker.PercentFormatter(100))
-    # One key in the empty upper-right corner: the summary, then the threshold shares.
-    S.summary_box(ax, f"Median: {valid_metric.median():.2f}\n90th percentile: "
-                  f"{valid_metric.quantile(.9):.2f}\nn = {len(valid_metric):,}\n\n"
-                  + "\n".join(f"At least {r.threshold:g}: {r.percent_at_or_above:.1f}%"
-                               for r in visible.itertuples()),
-                  x=.97, y=.96, ha="right", va="top")
     _table(fig, "fig07_normalised_citation_thresholds.csv", threshold_summary)
-    benchmark = ("Values above one exceed the metric's reference benchmark."
-                 if metric_short in {"FCR", "RCR"} else
-                 "A field-normalised ratio was unavailable, so annualised citations are shown.")
-    return _finish(fig, f"Exceedance distribution of {metric_label.lower()} for Showcase+ "
-                   f"papers, 2013-2025 ({len(valid_metric):,} non-negative measured values). "
-                   "The curve spans the 0.5th to 99.5th percentiles of positive values; "
-                   "percentages include measured zeros in their denominator. " + benchmark)
+    years = paper_scores.loc[valid_metric.index, "year"] if "year" in paper_scores else None
+    window = (f"{int(years.min())}-{int(years.max())}" if years is not None and len(years)
+              else "2015-2025")
+    shares = ", ".join(f"{r.percent_at_or_above:.1f}% at or above {r.threshold:g}"
+                       for r in visible.itertuples())
+    return _finish(fig, "Exceedance distribution of the paper-level normalised citation "
+                   "score (each paper's citations divided by the whole-database mean of its "
+                   "publication year and four-digit Field of Research, averaged over its "
+                   f"fields) for UK Biobank papers published in {window} "
+                   f"({len(valid_metric):,} measured values; analysis 03's window and "
+                   "citation snapshot). Values above one exceed the field-year average; "
+                   f"highlighted points mark scores of 1, 2, 5 and 10 ({shares}). The curve "
+                   "spans the 0.5th to 99.5th percentiles of positive values; percentages "
+                   "include measured zeros in their denominator.")
 
 
-def citation_overview(analysis_papers, for_long, TOP_N=15):
-    """Assemble the four publication-level diagnostics without changing their tables."""
+def citation_overview(analysis_papers, for_long, TOP_N=15, *, paper_scores):
+    """Assemble the four publication-level diagnostics without changing their tables.
+
+    A-C read the parquet over 2013-2025; D reads ``paper_scores`` (``AI.paper_impact``,
+    2015-2025) because its normalised score exists only on 03's pathway.
+    """
     fig, axes = plt.subplots(2, 2, figsize=S.figsize("landscape"))
     # Wide enough a gap that D's y-label clears C's colorbar label.
     fig.subplots_adjust(left=.16, right=.98, bottom=.07, top=.96, wspace=.45, hspace=.22)
@@ -772,7 +772,7 @@ def citation_overview(analysis_papers, for_long, TOP_N=15):
         ("A", disciplinary_composition, (analysis_papers, for_long, TOP_N), {"ax": axes[0, 0]}),
         ("B", cumulative_citation_stock, (analysis_papers,), {"ax": axes[0, 1]}),
         ("C", field_citation_stock, (for_long, TOP_N), {"ax": axes[1, 0], "cax": cax}),
-        ("D", citation_survival, (analysis_papers,), {"ax": axes[1, 1]}),
+        ("D", citation_survival, (paper_scores,), {"ax": axes[1, 1]}),
     ]:
         plotter(*args, **kwargs)
         captions.append(f"({letter}) {fig._ukb_caption}")

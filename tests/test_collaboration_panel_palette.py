@@ -32,7 +32,9 @@ def test_collaboration_company_palette_is_consistent_across_panels_and_legends()
         for _ in range(2):
             F.finalize_figure(fig)
             fig.canvas.draw()
-        a, b, c, d, e, f = fig.axes
+        # Page order (A-F): summary, company by year, sector papers, top companies,
+        # sector share, divisions; the names below keep the old letters' roles.
+        a, d, b, e, c, f = fig.axes
         blue, red, navy, yellow = S.palette("steel_blue", "red", "navy", "cream")
         for ax in (a, b):
             assert [to_hex(bar.get_facecolor()).upper() for bar in ax.patches] == [navy, red, blue]

@@ -380,6 +380,15 @@ class ArtifactRegistry:
         print("saved", raw_path(path))
         return path
 
+    def save_latex_table(self, frame, filename, **kwargs) -> Path:
+        """Export a booktabs LaTeX table and include it in the manifest."""
+        from .shared_latex import save_latex_table
+
+        path = save_latex_table(frame, self.table_dir / filename, **kwargs)
+        self._register(self.table_paths, path)
+        print("saved", raw_path(path))
+        return path
+
     @staticmethod
     def _file_sha256(path: Path) -> str:
         digest = sha256()

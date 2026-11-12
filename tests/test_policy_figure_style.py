@@ -40,9 +40,12 @@ def test_policy_palette_grids_and_labels_survive_export_finalization():
     for _ in range(2):
         F.finalize_figure(fig)
         fig.canvas.draw()
-    a, b, c, d, colorbar = fig.axes
+    # Page order: A by year, B publishers, C map, D divisions; the names below keep
+    # each panel's earlier role (b = map, c = publishers).
+    a, c, b, d, colorbar = fig.axes
     renderer = fig.canvas.get_renderer()
-    assert c.get_tightbbox(renderer).x1 < d.get_tightbbox(renderer).x0
+    assert a.get_tightbbox(renderer).x1 < c.get_tightbbox(renderer).x0
+    assert b.get_position().x1 < d.get_tightbbox(renderer).x0
     blue, red = S.palette("steel_blue", "red")
     assert [to_hex(bar.get_facecolor()).upper() for bar in a.patches] == [blue, blue, red, red]
     assert {to_hex(bar.get_facecolor()).upper() for bar in c.patches} == {blue}
@@ -58,7 +61,7 @@ def test_policy_palette_grids_and_labels_survive_export_finalization():
             assert not any(tick.gridline.get_visible() for tick in axis.get_minor_ticks())
         assert all(text.get_size() == FS("tick") for text in ax.get_xticklabels() + ax.get_yticklabels())
     assert not b.axison
-    assert colorbar.yaxis.label.get_size() == FS("label")
+    assert colorbar.xaxis.label.get_size() == FS("label")
     import inspect
     assert "figure_colormap()" in inspect.getsource(N.draw_policy_country_map)
     plt.close(fig)

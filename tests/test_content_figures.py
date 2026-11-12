@@ -183,8 +183,9 @@ class ContentFigureTests(unittest.TestCase):
             self.assertLess(box.y0 - C.get_tightbbox().y1, .04 * fig.bbox.height)
             texts = ax.get_legend().get_texts()
             self.assertTrue(all(text.get_text().count('\n') <= 1 for text in texts))
-            self.assertEqual([' '.join(t.get_text().split()) for t in texts[:-1]],
-                             names[:-1])
+            # Listed top-down as stacked: "Other" (the top band) first.
+            self.assertEqual([' '.join(t.get_text().split()) for t in texts[1:]],
+                             names[:-1][::-1])
 
     def test_main_right_edges_align_with_topic_legend_at_export_dpis(self):
         D = self.fixture()

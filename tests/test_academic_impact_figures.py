@@ -33,6 +33,7 @@ def papers():
         "citations_per_year": np.arange(120) / 3,
         "field_citation_ratio": np.arange(120) / 10,
         "relative_citation_ratio": np.arange(120) / 12,
+        "n_mncs": np.arange(120) / 20,
     })
 
 
@@ -85,17 +86,22 @@ def test_field_legend_sits_close_below_axis_labels_with_equal_columns(figure_fun
         panel = fig.axes[1].get_window_extent(renderer)
         assert bounds.x0 >= panel.x0
         assert bounds.x1 <= panel.x1
-        assert bounds.y0 >= fig.bbox.y0
         assert legend._ncols == 2
+        # The key sits inside B's top headroom (A and B share one axis height).
+        assert bounds.y1 <= panel.y1 and bounds.y0 >= panel.y0
+        assert fig.axes[0].get_position().height == pytest.approx(fig.axes[1].get_position().height)
+        lines = np.concatenate([fig.axes[1].transData.transform(line.get_xydata())
+                                for line in fig.axes[1].lines if len(line.get_xydata())])
+        assert (lines[:, 1] < bounds.y0).all()
     else:
         legend = fig.legends[0]
         label_bottom = min(ax.xaxis.label.get_window_extent(renderer).y0 for ax in fig.axes)
     legend_bounds = legend.get_window_extent(renderer)
     assert all(text.get_fontsize() == legend_fontsize for text in legend.get_texts())
     assert fig.bbox.x0 < legend_bounds.x0 < legend_bounds.x1 < fig.bbox.x1
-    legend_top = legend_bounds.y1
-    gap_points = (label_bottom - legend_top) * 72 / fig.dpi
-    assert 6 <= gap_points <= 18
+    if figure_function is not figures.activity_over_time:
+        gap_points = (label_bottom - legend_bounds.y1) * 72 / fig.dpi
+        assert 6 <= gap_points <= 18
     columns = legend._legend_handle_box.get_children()
     heights = [column.get_window_extent(renderer).height for column in columns]
     assert max(heights) - min(heights) < .01
@@ -245,8 +251,10 @@ def test_main_impact_uses_palette_and_keeps_enlarged_legends_clear(main_impact_c
     boxes = [column.get_window_extent(renderer) for column in columns]
     assert boxes[0].x1 + 10 < boxes[1].x0
     assert boxes[0].height == pytest.approx(boxes[1].height)
+    full_name = {short: name for name, short in panels.MAIN_ACRONYMS.items()}
     for text, handle in zip(legend.get_texts()[:-1], legend.legend_handles[:-1]):
         label = text.get_text().replace("\n", " ")
+        label = full_name.get(label, label)  # C's key abbreviates as in B
         assert handle.get_color() == main_impact_context["FIELD_COLORS"][label]
         assert any(line.get_color() == handle.get_color()
                    and line.get_marker() == handle.get_marker() for line in c.lines)
@@ -260,13 +268,56 @@ def test_main_impact_uses_palette_and_keeps_enlarged_legends_clear(main_impact_c
         assert colors == {to_hex(color) for color in main_impact_context["FIELD_COLORS"].values()}
 
 
-def test_survival_includes_measured_zeros_and_caption_names_fallback(papers):
-    papers["field_citation_ratio"] = np.nan
+def test_survival_reads_n_mncs_includes_measured_zeros_and_has_no_summary_box(papers):
+    papers["field_citation_ratio"] = np.nan  # FCR is ignored, not fallen back from
     fig = figures.citation_survival(papers)
-    assert "relative citation ratio" in fig._ukb_caption
     table = fig._ukb_tables["fig07_normalised_citation_thresholds.csv"]
-    assert table.percent_at_or_above.iloc[0] == pytest.approx(
-        100 * papers.relative_citation_ratio.ge(1).mean())
+    assert set(table.metric) == {"n_mncs"}
+    assert table.percent_at_or_above.iloc[0] == pytest.approx(100 * papers.n_mncs.ge(1).mean())
+    ax = fig.axes[0]
+    assert "MNCS" in ax.get_xlabel()
+    # No median / n box: the only text is one label per threshold marker.
+    assert [t.get_text() for t in ax.texts] == [
+        f"\u2265{r.threshold:g}: {r.percent_at_or_above:.1f}%"
+        for r in table[table.threshold.between(*ax.get_xlim())].itertuples()]
+    assert not any(line.get_visible() for line in ax.get_xgridlines())  # log axis
+    assert any(line.get_visible() for line in ax.get_ygridlines())
+    assert "normalised citation score" in fig._ukb_caption
+    assert f"{len(papers):,} measured values" in fig._ukb_caption
+
+
+def test_survival_refuses_a_table_without_n_mncs(papers):
+    with pytest.raises(ValueError, match="n_mncs"):
+        figures.citation_survival(papers.drop(columns="n_mncs"))
+
+
+def test_author_fingerprint_table_keeps_rank_order_and_formats(tmp_path):
+    summary = pd.DataFrame({
+        "author_key": ["a", "b", "c"], "author_name": ["Ann & Co", "Bo_b", "Cy"],
+        "ukb_influence_score": [90., 80., 70.], "showcase_paper_count": [1200, 30, 5],
+        "fractional_paper_credit": [3.14, 2., 1.], "fractional_citation_credit": [1669.3, 5., 1.],
+        "showcase_h_index": [26, 3, 1], "mean_impact_metric": [23.972, 2., np.nan],
+        "fractional_top_decile_credit": [1.264, .5, .1], "leadership_share": [.102, .5, 1.],
+        "active_span_years": [11, 3, 1],
+    })
+    values, display, caption = figures.author_fingerprint_table(summary, "MNCS", top_n=2)
+    assert list(display.index) == ["Ann & Co", "Bo_b"]
+    assert len(values) == 2 and "ukb_influence_score" in values
+    row = display.loc["Ann & Co"]
+    assert (row["Papers"], row["Fractional\ncitations"], row["Mean\nMNCS"],
+            row["First/last\nshare"]) == ("1,200", "1,669", "23.97", "10%")
+    assert "2 highest-ranked authors" in caption
+    registry = ArtifactRegistry(tmp_path)
+    figures.publish_table(values, display, caption, "t", registry, title="T", label="tab:t")
+    assert {p.name for p in registry.table_paths} == {"t.csv", "t.docx", "t.tex"}
+    tex = (tmp_path / "t.tex").read_text()
+    assert r"\toprule" in tex and r"\label{tab:t}" in tex
+    assert r"Ann \& Co" in tex and r"Bo\_b" in tex and r"10\%" in tex
+    assert "Fractional & " not in tex.split(r"\midrule")[1]  # headers stay above the rule
+    from docx import Document
+    table = Document(tmp_path / "t.docx").tables[0]
+    assert table.rows[0].cells[0].text == "Author"
+    assert table.rows[1].cells[0].text == "Ann & Co"
 
 
 def test_combined_concentration_and_cohorts_preserves_both_analyses(papers):
@@ -349,7 +400,7 @@ def test_citation_overview_preserves_all_four_analyses_in_a_two_by_two_grid(pape
     original = [figures.disciplinary_composition(papers, long, 2),
                 figures.cumulative_citation_stock(papers),
                 figures.field_citation_stock(long, 2), figures.citation_survival(papers)]
-    combined = figures.citation_overview(papers, long, 2)
+    combined = figures.citation_overview(papers, long, 2, paper_scores=papers)
     expected_tables = {name: table for fig in original for name, table in fig._ukb_tables.items()}
     assert combined._ukb_tables.keys() == expected_tables.keys()
     for name, table in expected_tables.items():

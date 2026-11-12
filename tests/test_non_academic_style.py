@@ -97,7 +97,7 @@ def test_heatmap_border_opt_out_and_font_overrides_survive_finalization():
     plt.close(fig)
 
 
-def test_retained_company_heatmap_has_spines_ticks_white_zeros_and_no_cell_borders():
+def test_retained_company_heatmap_has_spines_ticks_white_zeros_and_cell_borders():
     from utils import data_analysis_04_non_academic_collab_helpers as H
     H.apply_project_plot_style()
     company_year = pd.DataFrame({"org": [f"Company {i} Biomedical Research" for i in range(15)],
@@ -117,7 +117,7 @@ def test_retained_company_heatmap_has_spines_ticks_white_zeros_and_no_cell_borde
     heatmap, colorbar = fig.axes
     assert heatmap.get_title(loc="left") == "A"
     assert heatmap._left_title.get_size() == FS("panel_label")
-    assert not heatmap.collections
+    assert len(heatmap.collections) == 2  # vertical and horizontal cell grid lines
     assert all(spine.get_visible() and spine.get_linewidth() == 1
                and to_hex(spine.get_edgecolor()) == "#000000"
                for spine in heatmap.spines.values())
@@ -675,7 +675,8 @@ def test_trial_geography_maps_match_author_supplement_without_duplicate_panel():
         measured = next(item for item in ax.collections if item.get_array() is not None)
         missing = next(item for item in ax.collections if item.get_hatch())
         assert missing.get_hatch() == "///"
-        assert to_hex(missing.get_facecolors()[0]) == S.neutral("light").lower()
+        assert to_hex(missing.get_facecolors()[0]) == "#ffffff"
+        assert to_hex(missing.get_edgecolors()[0]) == S.neutral("missing").lower()
         np.testing.assert_array_equal(measured.get_array(), expected)
         assert isinstance(measured.norm, LogNorm)
         np.testing.assert_allclose(measured.cmap(np.linspace(0, 1, 256)),

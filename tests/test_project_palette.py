@@ -249,10 +249,10 @@ def test_interactive_topic_plots_restyle_embedded_trace_colours_without_changing
     ])
     before = [(list(t.x), list(t.y)) for t in fig.data]
     style_plotly_figure(fig)
-    assert list(fig.layout.colorway) == S.PALETTE
+    assert list(fig.layout.colorway) == S.categorical_colors(7)
     assert [(list(t.x), list(t.y)) for t in fig.data] == before
-    assert [t.line.color.upper() for t in fig.data] == S.palette("red", "cream", "red")
-    assert [t.marker.color.upper() for t in fig.data] == S.palette("red", "cream", "red")
+    assert [t.line.color.upper() for t in fig.data] == S.palette("navy", "red", "navy")
+    assert [t.marker.color.upper() for t in fig.data] == S.palette("navy", "red", "navy")
     heat = go.Figure(go.Heatmap(z=[[0, 2], [3, 4]], colorscale="Viridis"))
     style_plotly_figure(heat)
     np.testing.assert_array_equal(heat.data[0].z, [[0, 2], [3, 4]])
