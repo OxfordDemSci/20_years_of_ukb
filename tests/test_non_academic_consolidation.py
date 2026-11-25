@@ -118,7 +118,12 @@ class NonAcademicConsolidationTests(unittest.TestCase):
         )
 
     def test_only_one_non_academic_notebook_is_active(self):
-        active = sorted(path.name for path in NOTEBOOK_DIR.glob("04_non_academic*.ipynb"))
+        # The policy deep-dive and the policy-impact analysis read the same corpus block but
+        # are not among the five consolidated sources; they are the two companions allowed
+        # beside the combined notebook.
+        companions = {"04_non_academic_policy_detail.ipynb", "04_non_academic_policy_impact.ipynb"}
+        active = sorted(path.name for path in NOTEBOOK_DIR.glob("04_non_academic*.ipynb")
+                        if path.name not in companions)
         self.assertEqual(active, [NOTEBOOK.name])
 
     def test_all_source_notebooks_are_archived_and_accounted_for(self):

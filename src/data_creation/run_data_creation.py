@@ -11,6 +11,9 @@ that a notebook cell was expected to have run. This runner makes them one ordere
     A   archive    move every output in P.DATA_CREATION_OUTPUTS to data/archive/<snapshot>/
     01  endpoints  the all-endpoints wide corpus (dimensions_endpoint_pipeline.py, unmodified)
                    + the trials/policy side CSVs regenerated from it
+    09  fulltext   the policy documents' full texts (PDF/HTML + extracted text), keyless;
+                   a cache KEPT across runs (P.POLICY_FULLTEXT is not archived): only new
+                   ids and earlier failures are fetched
     05  altmetric  Altmetric Explorer, with PID fallback rounds, keyed on the corpus id
     06  mesh       ClinicalTrials.gov MeSH terms, written into the corpus's trials block
     07  citations  field citation thresholds + UK Biobank citation counts into the corpus
@@ -80,6 +83,7 @@ ALTMETRIC = P.DATA_CREATION / "05_altmetric_scraper" / "altmetric_scraper.py"
 MESH = P.DATA_CREATION / "06_clinical_trials_mesh" / "clinical_trials_mesh.py"
 CITATIONS = P.DATA_CREATION / "07_field_thresholds" / "field_thresholds.py"
 COLLAB = P.DATA_CREATION / "08_collaborator_tagging" / "collaborator_tagging.py"
+FULLTEXT = P.DATA_CREATION / "09_policy_fulltext" / "policy_fulltext.py"
 
 #: Where the corpus is written. P.SHOWCASE_PLUS resolves to whichever candidate EXISTS at
 #: import time, which after the archive step is none; the canonical location is the first.
@@ -406,6 +410,15 @@ def run_endpoints(ctx: Context, env: dict) -> None:
     regenerate_side_csvs(ctx)
 
 
+def run_fulltext(ctx: Context, env: dict) -> None:
+    # Keyless public URLs, but an offline run is a development run: it extracts whatever
+    # the cache (P.POLICY_FULLTEXT, kept across runs and never archived) already holds.
+    command = [sys.executable, str(FULLTEXT), "--corpus", str(CORPUS)]
+    if ctx.offline:
+        command.append("--no-download")
+    ctx.run(command, env)
+
+
 def run_altmetric(ctx: Context, env: dict) -> None:
     command = [sys.executable, str(ALTMETRIC), "--input", str(CORPUS), "--allow-missing-doi"]
     if ctx.offline:
@@ -442,6 +455,8 @@ class SkipStage(Exception):
 
 STAGES = (
     Stage("01", "all-endpoints wide corpus + side CSVs", (DIMENSION_KEY,), run_endpoints),
+    # 09 is numbered last but runs second: it needs only 01's policy block.
+    Stage("09", "policy document full texts (cached, keyless)", (), run_fulltext),
     Stage("05", "Altmetric Explorer (PID fallback rounds)", ALTMETRIC_KEYS, run_altmetric),
     Stage("06", "clinical-trial MeSH into the corpus", (), run_mesh),
     Stage("07", "field citation thresholds + UKB citation counts", (DIMENSION_KEY,), run_citations),

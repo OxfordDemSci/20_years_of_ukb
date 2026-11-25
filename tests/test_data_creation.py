@@ -57,9 +57,11 @@ def _wide(path: Path) -> Path:
 
 class StageSelectionTests(unittest.TestCase):
     def test_order_from_and_only(self):
-        self.assertEqual([s.id for s in runner.select_stages()], ["01", "05", "06", "07", "08"])
+        # 09 (policy full texts) runs straight after 01, whose policy block it reads.
+        self.assertEqual([s.id for s in runner.select_stages()], ["01", "09", "05", "06", "07", "08"])
         self.assertEqual([s.id for s in runner.select_stages(start="06")], ["06", "07", "08"])
         self.assertEqual([s.id for s in runner.select_stages(only=["07", "05"])], ["05", "07"])
+        self.assertEqual(runner.select_stages(only=["09"])[0].needs, ())
 
     def test_upstream_and_unknown_stages_are_refused(self):
         for upstream in ("00", "02", "03", "04"):

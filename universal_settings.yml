@@ -233,3 +233,9 @@ style:
     04_non_academic_04_collaboration:
       <<: *non_academic_style
       savedir: output/figures/data_analysis/04_non_academic/collaboration
+
+    # Companion: how UK Biobank evidence reaches policy (COVID-19, determinants, UK
+    # domestic pathway, evidence position). Working figures, not yet a deliverable page.
+    04_non_academic_policy_impact:
+      <<: *non_academic_style
+      savedir: output/figures/data_analysis/04_non_academic/policy_impact

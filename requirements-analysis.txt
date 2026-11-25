@@ -33,6 +33,9 @@ cycler>=0.12
 geopandas>=1.0
 pycountry>=24.6.1
 beautifulsoup4>=4.12
+# Policy full texts (stage 09): PDF text extraction. Without it the `mutool` CLI is used.
+pymupdf>=1.24
+anthropic>=1.1
 networkx>=3.2,<4
 igraph>=0.11,<2
 # Original Louvain implementation for reproducible patent RCDC clusters.

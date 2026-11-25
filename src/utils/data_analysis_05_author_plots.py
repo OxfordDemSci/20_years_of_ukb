@@ -927,8 +927,8 @@ def plot_gender_corpus_comparison(fields: pd.DataFrame, overall: pd.DataFrame, s
     and by authorship role (B). `fields` is `compare_fields(..., level="L2")` and
     `overall` is `compare_overall(..., level="L2")` from data_analysis_05_author_gender_corpus.
 
-    The background is drawn year-standardised in A and field-and-year-standardised in B,
-    so each gap is measured against the corpus at UK Biobank's own mix.
+    The corpus is drawn as observed (no re-weighting): in A each division is compared with
+    the same division, in B all in-set divisions are pooled in each arm.
     """
     ukbb_color, background_color = palette("navy"), neutral("muted")
     fig, axes = panel_grid(
@@ -943,7 +943,7 @@ def plot_gender_corpus_comparison(fields: pd.DataFrame, overall: pd.DataFrame, s
                   color=neutral("light"), linewidth=stroke("line"), zorder=1)
         ax.scatter(background, y, s=marker_area(style), color=background_color,
                    edgecolor="black", linewidth=stroke("edge"), zorder=2,
-                   label="Dimensions corpus (standardised)")
+                   label="Dimensions corpus")
         # Clipped: at a 0 % or 100 % share the Wilson bound can sit a rounding error
         # inside the point, which matplotlib rejects as a negative error.
         xerr = np.clip([ukbb - low, high - ukbb], 0, None)
@@ -960,16 +960,125 @@ def plot_gender_corpus_comparison(fields: pd.DataFrame, overall: pd.DataFrame, s
     f = fields.sort_values("ukbb_female_share", ascending=False)
     dumbbell(axes[0], [_field_label(v) for v in f["label"]],
              f["ukbb_female_share"].to_numpy(float), f["ukbb_ci_low"].to_numpy(float),
-             f["ukbb_ci_high"].to_numpy(float), f["background_standardised"].to_numpy(float))
+             f["ukbb_ci_high"].to_numpy(float), f["background_female_share"].to_numpy(float))
     black_legend(axes[0], style, loc="lower right")
 
     o = overall.dropna(subset=["ukbb_female_share"])
     dumbbell(axes[1], list(o["role"]), o["ukbb_female_share"].to_numpy(float),
              o["ukbb_ci_low"].to_numpy(float), o["ukbb_ci_high"].to_numpy(float),
-             o["background_standardised"].to_numpy(float))
+             o["background_female_share"].to_numpy(float))
 
     label_panels(axes, "AB", style)
     return save_figure(fig, "05_08_supplementary_figure_07_gender_vs_corpus", style)
+
+
+def plot_gender_corpus_trends(years: pd.DataFrame, field_years: pd.DataFrame, style,
+                              fields: pd.DataFrame | None = None, n_fields: int = 6,
+                              name: str = "05_09_supplementary_figure_08_gender_vs_corpus_by_year"):
+    """UK Biobank vs the whole Dimensions corpus over publication years.
+
+    The same layout serves every authorship role: pass tables built with `role=` (for
+    example "First author") and a different figure `name`.
+
+    (A) All in-set FOR divisions pooled: UK Biobank against the corpus share. (B onwards)
+    One panel per field in `fields` (code, label; drawn in that order), typically
+    `top_fields(papers, "L4")` - the FOR groups with the most UK Biobank publications -
+    each against the corpus share in the same field and year. Without `fields`, the
+    `n_fields` fields of `field_years` with the most classified UK Biobank pairs are used.
+    The corpus is drawn as observed, without re-weighting.
+
+    Each panel is two stacked axes on one year axis. The upper one is the female share
+    among CLASSIFIED pairs, Female / (Female + Male). The strip below is the unclassified
+    share of ALL pairs, Unknown / (Female + Male + Unknown). The two have different
+    denominators, so they never share a y axis. Upper axes share one y range across the
+    panels, as do the strips, so levels compare directly.
+
+    `years` is `compare_years(..., level="L2")`; `field_years` is `compare_field_years`
+    at the level of `fields`, filtered to the field-years worth drawing.
+    """
+    ukbb_color, background_color = palette("navy"), neutral("muted")
+    if fields is None:
+        fields = (field_years.groupby(["code", "label"]).ukbb_classified.sum()
+                  .sort_values(ascending=False).head(n_fields).reset_index())
+    order = fields[["code", "label"]].reset_index(drop=True)
+    field_years = field_years[field_years.code.isin(order.code)]
+    ncols = 3
+    nrows = 1 + math.ceil(len(order) / ncols)
+    fig, grid = gridspec_figure(
+        nrows, ncols, style, aspect="square",
+        left=0.09, right=0.98, bottom=0.05, top=0.97, hspace=0.32, wspace=0.12,
+        height_ratios=[1.25] + [1.0] * (nrows - 1),
+    )
+
+    def pair(cell):
+        inner = cell.subgridspec(2, 1, height_ratios=[2.6, 1.0], hspace=0.08)
+        top = fig.add_subplot(inner[0])
+        return top, fig.add_subplot(inner[1], sharex=top)
+
+    panels = [pair(grid[0, :])]
+    panels += [pair(grid[1 + k // ncols, k % ncols]) for k in range(len(order))]
+
+    def limits(cols, pad):
+        shown = pd.concat([years[cols].stack(), field_years[cols].stack()])
+        return (max(0, 5 * math.floor((shown.min() - pad) / 5)),
+                5 * math.ceil((shown.max() + pad) / 5))
+
+    # Headroom above the top value keeps the in-panel field label clear.
+    share_lim = limits(["ukbb_female_share", "background_female_share"], 5)
+    unknown_lim = (0, limits(["ukbb_unknown_share", "background_unknown_share"], 0)[1])
+    first, last = int(years["year"].min()), int(years["year"].max())
+    arms = (("background", background_color, "s", "Corpus", 2),
+            ("ukbb", ukbb_color, "o", "UK Biobank", 3))
+
+    def draw(top, strip, frame, scale, labelled):
+        size = marker_size(style, scale=0.85 * scale)
+        for arm, color, marker, name, z in arms:
+            top.plot(frame["year"], frame[f"{arm}_female_share"], color=color, marker=marker,
+                     markeredgecolor="black", markeredgewidth=stroke("edge"), markersize=size,
+                     linewidth=stroke("line"), zorder=z,
+                     label=f"{name}: female share" if labelled else "_nolegend_")
+            # Hollow markers and dashes mark the unclassified share in the strip.
+            strip.plot(frame["year"], frame[f"{arm}_unknown_share"], color=color,
+                       marker=marker, markerfacecolor="white", markeredgecolor=color,
+                       markeredgewidth=stroke("line"), markersize=size * 0.85,
+                       linestyle="--", linewidth=stroke("line"), zorder=z,
+                       label=f"{name}: unclassified" if labelled else "_nolegend_")
+
+    def finish(top, strip, step):
+        top.set_ylim(*share_lim)
+        strip.set_ylim(*unknown_lim)
+        strip.set_xlim(first - 0.5, last + 0.5)
+        strip.set_xticks(year_ticks(first, last, step))
+        top.tick_params(labelbottom=False)
+        strip.yaxis.set_major_locator(mticker.MaxNLocator(nbins=2, steps=[1, 2, 5, 10]))
+        for ax in (top, strip):
+            percent_axis(ax)
+            style_axis(ax, style)
+
+    top, strip = panels[0]
+    draw(top, strip, years.sort_values("year"), 1.0, labelled=True)
+    top.set_ylabel("Female share\nof classified pairs")
+    strip.set(xlabel="Publication year", ylabel="Unclassified\nof all pairs")
+    finish(top, strip, 1)
+    handles = [h for ax in (top, strip) for h in ax.get_legend_handles_labels()[0]]
+    black_legend(top, style, handles=handles, loc="upper center", ncol=2)
+
+    for k, ((top, strip), (_, field)) in enumerate(zip(panels[1:], order.iterrows())):
+        draw(top, strip, field_years[field_years.code == field["code"]].sort_values("year"),
+             0.7, labelled=False)
+        finish(top, strip, 3)
+        top.text(0.97, 0.95, "\n".join(wrap(_field_label(field["label"]), 22)),
+                 transform=top.transAxes, ha="right", va="top",
+                 fontsize=font_size("annot", style))
+        if k % ncols:
+            for ax in (top, strip):
+                ax.tick_params(labelleft=False)
+        else:
+            top.set_ylabel("Female share")
+            strip.set_ylabel("Unclassified")
+
+    label_panels([top for top, _ in panels], "ABCDEFGHIJ"[: len(panels)], style)
+    return save_figure(fig, name, style)
 
 
 def load_world_geometries():

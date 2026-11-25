@@ -149,6 +149,13 @@ PATENT_RCDC_SUMMARY = next(
     _PATENT_RCDC_CANDIDATES[0],
 )
 POLICY_CSV = POLICY / "policy_documents.csv"
+# Full texts of the policy documents (stage 09): raw/ PDFs and pages, text/ extracted text,
+# manifest.jsonl. A CACHE KEPT ACROSS RUNS, deliberately NOT in DATA_CREATION_OUTPUTS: a
+# published document does not change, so a run fetches only new ids and retries failures.
+POLICY_FULLTEXT = POLICY / "fulltext"
+# Layer 2 (model coding of each citing passage): units.jsonl (what is sent), one jsonl cache
+# per coder (what came back, with token usage). PAID FOR — kept across runs, never archived.
+POLICY_CODING = POLICY / "coding"
 # The real Altmetric Explorer export, with its audit trail and raw response cache beside
 # it. Read as a bare "altmetric.csv" / "output/..." relative to the notebook's cwd until
 # 2026-08-26 (so it resolved differently depending on where the kernel was launched), then
@@ -236,6 +243,11 @@ TABLE_GROWTH = TABLE_DATA_ANALYSIS / "01_growth"
 # inconsistency, recorded rather than fixed here.
 TABLE_CONTENT = OUTPUT_TABLES / "02_content"
 TABLE_ACADEMIC_IMPACT = OUTPUT_TABLES / "03_academic_impact"
+TABLE_NON_ACADEMIC = OUTPUT_TABLES / "04_non_academic"
+# The policy deep-dive notebook (04_non_academic_policy_detail.ipynb) writes here.
+TABLE_POLICY_DETAIL = TABLE_NON_ACADEMIC / "policy_detail"
+# The policy-impact companion (04_non_academic_policy_impact.ipynb) writes here.
+TABLE_POLICY_IMPACT = TABLE_NON_ACADEMIC / "policy_impact"
 FIG_AUTHORS = FIG_DATA_ANALYSIS / "01_authors"
 FIG_AUTHOR_CHARACTERISTICS = FIG_DATA_ANALYSIS / "05_author_characteristics"
 TABLE_AUTHOR_CHARACTERISTICS = TABLE_DATA_ANALYSIS / "05_author_characteristics"
@@ -314,7 +326,8 @@ def ensure_dirs() -> None:
               VALIDATION_HELDOUT_FIGURES,
               FIG_GROWTH, TABLE_GROWTH, TABLE_CONTENT,
               FIG_AUTHORS, FIG_AUTHOR_CHARACTERISTICS,
-              TABLE_ACADEMIC_IMPACT, TABLE_AUTHOR_CHARACTERISTICS,
+              TABLE_ACADEMIC_IMPACT, TABLE_AUTHOR_CHARACTERISTICS, TABLE_POLICY_DETAIL,
+              TABLE_POLICY_IMPACT,
               FIG_CONTENT, FIG_NETWORK, FIG_GEOGRAPHY, FIG_NON_ACADEMIC,
               FIG_CLINICAL_TRIALS, FIG_ACADEMIC_IMPACT, FIG_PATENT,
               FIG_MANUSCRIPT):

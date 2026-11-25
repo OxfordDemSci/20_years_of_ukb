@@ -64,6 +64,10 @@ identity_consensus_fill. Paper-level gaps are in the totals and papers tables: p
 with no author list, and author lists Dimensions truncated (authors_count larger than
 the list), with the number of missing slots.
 
+Group authors ("The GIANT Consortium", "23andMe Research Team") are not missing people:
+they are dropped before positions are counted, in both arms and in 05 itself
+(shared_name_gender.is_collective_author), so they are neither gendered nor Unknown.
+
 READ-ONLY BY CONSTRUCTION
 -------------------------
 Source files are only opened through pyarrow for reading. All output goes to --out.
@@ -102,7 +106,7 @@ else:
 
 ID_COL, YEAR_COL, TYPE_COL, DATE_COL = "id", "year", "type", "date"
 AUTHORS_COL, AUTHORS_COUNT_COL = "authors", "authors_count"
-FIRST_NAME, RESEARCHER_ID = "first_name", "researcher_id"
+FIRST_NAME, RESEARCHER_ID, LAST_NAME = "first_name", "researcher_id", "last_name"
 FOR_SPEC = FC.CATEGORIES["for"]
 
 FIRST_YEAR = 2015
@@ -182,8 +186,9 @@ def authors_layout(pf: pq.ParquetFile) -> Tuple[Optional[str], List[str], str]:
     """('text' | 'struct' | None, columns to project, problem).
 
     text    the column is a JSON string per paper (the local showcase export).
-    struct  list<struct<first_name, researcher_id, ...>>. Only the two leaves are read,
-            so a file's affiliations — most of the author bytes — are never touched.
+    struct  list<struct<first_name, researcher_id, last_name, ...>>. Only those leaves
+            are read, so a file's affiliations — most of the author bytes — are never
+            touched. last_name is optional: it only serves the group-author check.
     None    any other shape. The file is failed loudly, never skipped silently.
     """
     schema = pf.schema_arrow
@@ -196,7 +201,7 @@ def authors_layout(pf: pq.ParquetFile) -> Tuple[Optional[str], List[str], str]:
         children = {typ.value_type.field(i).name for i in range(typ.value_type.num_fields)}
         if FIRST_NAME not in children:
             return None, [], f"authors struct has no {FIRST_NAME} ({sorted(children)})"
-        wanted = {FIRST_NAME, RESEARCHER_ID}
+        wanted = {FIRST_NAME, RESEARCHER_ID, LAST_NAME}
         leaves = [p for p in _leaf_paths(pf)
                   if p.split(".")[0] == AUTHORS_COL and len(p.split(".")) == 4
                   and p.split(".")[3] in wanted]
@@ -366,9 +371,10 @@ def _read_vocab(path: str) -> Set[str]:
 def flatten_authors(column, fmt: str, rows: np.ndarray) -> pd.DataFrame:
     """Authorships of the papers at `rows` of `column`: row, first_name, researcher_id.
 
-    Entries that are not author records (a null struct, a non-dict JSON element) are
-    dropped, as 05's `parse_listcol` + isinstance(dict) filter drops them, and position
-    and team size are counted afterwards over what remains.
+    Entries that are not author records (a null struct, a non-dict JSON element) and
+    group authors (NG.is_collective_author) are dropped, exactly as 05's
+    build_authorship_tables drops them, and position and team size are counted
+    afterwards over what remains.
     """
     rows = np.asarray(rows, dtype=np.int64)
     if not len(rows):
@@ -380,24 +386,35 @@ def flatten_authors(column, fmt: str, rows: np.ndarray) -> pd.DataFrame:
         flat = taken.flatten()
         valid = flat.is_valid().to_numpy(zero_copy_only=False)
         names = flat.field(FIRST_NAME).to_pylist()
-        rids = (flat.field(RESEARCHER_ID).to_pylist()
-                if flat.type.get_field_index(RESEARCHER_ID) >= 0 else [None] * len(flat))
-        frame = pd.DataFrame({"row": rows[parents], FIRST_NAME: names, RESEARCHER_ID: rids})
+
+        def optional(field):
+            return (flat.field(field).to_pylist()
+                    if flat.type.get_field_index(field) >= 0 else [None] * len(flat))
+
+        frame = pd.DataFrame({"row": rows[parents], FIRST_NAME: names,
+                              RESEARCHER_ID: optional(RESEARCHER_ID),
+                              LAST_NAME: optional(LAST_NAME)})
         frame = frame[valid]
     elif fmt == "text":
-        out_rows, out_names, out_rids = [], [], []
+        out_rows, out_names, out_rids, out_last = [], [], [], []
         for row, cell in zip(rows, taken.to_pylist()):
             for author in _parse_json_list(cell):
                 if isinstance(author, dict):
                     out_rows.append(row)
                     out_names.append(author.get(FIRST_NAME))
                     out_rids.append(author.get(RESEARCHER_ID))
+                    out_last.append(author.get(LAST_NAME))
         frame = pd.DataFrame({"row": np.asarray(out_rows, dtype=np.int64),
-                              FIRST_NAME: out_names, RESEARCHER_ID: out_rids})
+                              FIRST_NAME: out_names, RESEARCHER_ID: out_rids,
+                              LAST_NAME: out_last})
     else:
         raise ValueError(f"unsupported authors format {fmt!r}")
     frame[FIRST_NAME] = frame[FIRST_NAME].map(lambda v: normalise_text(v) or "")
     frame[RESEARCHER_ID] = frame[RESEARCHER_ID].map(normalise_text)
+    # Same arguments as 05 (normalised first name, raw last name), so the same entries drop.
+    group = [NG.is_collective_author(f, normalise_text(l))
+             for f, l in zip(frame[FIRST_NAME], frame[LAST_NAME])]
+    frame = frame.loc[~np.asarray(group, dtype=bool), ["row", FIRST_NAME, RESEARCHER_ID]]
     return frame.reset_index(drop=True)
 
 
@@ -1186,8 +1203,124 @@ def compare_overall(counts: pd.DataFrame, level: str = "L2", *, ukbb: str = "ukb
             "background_unknown_share": crude.unknown_share.get(background, np.nan),
         })
     out = pd.DataFrame(rows)
+    out["gap_pp"] = out.ukbb_female_share - out.background_female_share
     out["gap_standardised_pp"] = out.ukbb_female_share - out.background_standardised
     return out
+
+
+_ARM_COLUMNS = ("Female", "Male", "Unknown", "classified", "female_share", "ci_low", "ci_high",
+                "unknown_share")
+
+
+def _arms_side_by_side(shares: pd.DataFrame, keys: Sequence[str], ukbb: str,
+                       background: str) -> pd.DataFrame:
+    """One row per `keys` with the UK Biobank columns and the background columns beside it."""
+    cols = list(_ARM_COLUMNS)
+    u = shares[shares.arm == ukbb].set_index(list(keys))[cols].add_prefix("ukbb_")
+    b = shares[shares.arm == background].set_index(list(keys))[cols].add_prefix("background_")
+    return u.join(b, how="outer").reset_index()
+
+
+def compare_years(counts: pd.DataFrame, level: str = "L2", *, ukbb: str = "ukbb",
+                  background: str = "background", role: Optional[str] = None) -> pd.DataFrame:
+    """One row per publication year, over all in-set fields of one level: both arms' female
+    share, and the background re-weighted to UK Biobank's field mix in that year, so the
+    yearly gap is not a field-composition effect. The unit is the authorship-field pair."""
+    c = counts[counts.level == level]
+    if role is not None:
+        c = c[c.role == role]
+    out = _arms_side_by_side(gender_shares(c, ["arm", "year"]), ["year"], ukbb, background)
+    out = out.merge(_standardised(c, ["code"], ["year"], ukbb, background), on="year", how="left")
+    out["gap_pp"] = out.ukbb_female_share - out.background_female_share
+    out["gap_standardised_pp"] = out.ukbb_female_share - out.background_standardised
+    out.insert(0, "level", level)
+    out.insert(1, "role", role or "All authorships")
+    return out.sort_values("year").reset_index(drop=True)
+
+
+def decompose_gap(counts: pd.DataFrame, level: str = "L2", *, ukbb: str = "ukbb",
+                  background: str = "background", role: Optional[str] = None
+                  ) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Split the pooled female-share gap (UK Biobank - corpus) into a field-mix part and a
+    within-field part, over the fields of one level.
+
+    With w the share of each arm's classified pairs in a field and f the female share:
+
+        gap    = sum(w_u f_u) - sum(w_b f_b)
+        mix    = sum(w_u f_b) - sum(w_b f_b)   the corpus at UK Biobank's field mix
+        within = sum(w_u (f_u - f_b))          UK Biobank against the field, weighted
+                                               by where UK Biobank publishes
+
+    so gap = mix + within exactly. Returns (summary: one row, fields: one row per field
+    with its weights, shares, gap and its contribution to `within`). Fields UK Biobank
+    has no classified pair in carry weight 0 for it and contribute nothing to `within`.
+    """
+    c = counts[counts.level == level]
+    if role is not None:
+        c = c[c.role == role]
+    s = gender_shares(c, ["arm", "code", "label"])
+    u = s[s.arm == ukbb].set_index(["code", "label"])
+    b = s[s.arm == background].set_index(["code", "label"])
+    f = pd.DataFrame({
+        "ukbb_classified": u.classified,
+        "background_classified": b.classified,
+        "ukbb_female_share": u.female_share,
+        "background_female_share": b.female_share,
+    }).fillna({"ukbb_classified": 0, "background_classified": 0})
+    f = f[f.background_classified > 0]
+    w_u = f.ukbb_classified / f.ukbb_classified.sum()
+    w_b = f.background_classified / f.background_classified.sum()
+    f["ukbb_weight_pct"] = 100 * w_u
+    f["background_weight_pct"] = 100 * w_b
+    f["gap_pp"] = f.ukbb_female_share - f.background_female_share
+    f["within_contribution_pp"] = (w_u * f.gap_pp).fillna(0.0)
+    pooled_u = float((w_u * f.ukbb_female_share).sum())
+    pooled_b = float((w_b * f.background_female_share).sum())
+    at_mix = float((w_u * f.background_female_share).sum())
+    summary = pd.DataFrame([{
+        "level": level, "role": role or "All authorships",
+        "ukbb_female_share": pooled_u,
+        "background_female_share": pooled_b,
+        "background_at_ukbb_field_mix": at_mix,
+        "gap_pp": pooled_u - pooled_b,
+        "field_mix_pp": at_mix - pooled_b,
+        "within_field_pp": pooled_u - at_mix,
+    }])
+    fields = (f.reset_index().sort_values("ukbb_weight_pct", ascending=False)
+              .reset_index(drop=True))
+    order = ["code", "label", "ukbb_classified", "background_classified", "ukbb_weight_pct",
+             "background_weight_pct", "ukbb_female_share", "background_female_share",
+             "gap_pp", "within_contribution_pp"]
+    return summary, fields[order]
+
+
+def top_fields(papers: pd.DataFrame, level: str = "L4", n: int = 6, *,
+               arm: str = "ukbb") -> pd.DataFrame:
+    """The `n` fields of one level with the most papers in `arm` (default UK Biobank),
+    from the merged `gender_field_papers` table: code, label, n_papers, largest first.
+    A paper in two fields counts once in each."""
+    p = papers[(papers.arm == arm) & (papers.level == level)]
+    return (p.groupby(["code", "label"]).n_papers.sum().sort_values(ascending=False)
+            .head(n).reset_index())
+
+
+def compare_field_years(counts: pd.DataFrame, level: str = "L2", *, ukbb: str = "ukbb",
+                        background: str = "background", role: Optional[str] = None,
+                        min_classified: int = 0) -> pd.DataFrame:
+    """One row per field x publication year: both arms' female share and the gap.
+
+    Field and year are both fixed within a row, so the crude gap needs no re-weighting.
+    `min_classified` drops the field-years where UK Biobank has fewer classified pairs
+    (their share would be noise); the field is kept in the other years."""
+    c = counts[counts.level == level]
+    if role is not None:
+        c = c[c.role == role]
+    keys = ["code", "label", "year"]
+    out = _arms_side_by_side(gender_shares(c, ["arm", *keys]), keys, ukbb, background)
+    out["gap_pp"] = out.ukbb_female_share - out.background_female_share
+    out = out[out.ukbb_classified.fillna(0) >= max(min_classified, 1)]
+    out.insert(0, "level", level)
+    return out.sort_values(["code", "year"]).reset_index(drop=True)
 
 
 # Paper-level gaps, in the order a reader follows the funnel. n_filtered_arm (the other

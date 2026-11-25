@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -200,6 +201,34 @@ def _gender_detector_tables() -> dict[str, dict[str, str]]:
                     table[row[0].casefold()] = category
         tables[country] = table
     return tables
+
+
+# Group authors ("The GIANT Consortium", "23andMe Research Team", "ADNI investigators")
+# are not people: their first word would otherwise be gendered (Major, Penn, Estonian).
+# Whole words only, so surnames such as "van der Meer" or "del Pozo Cruz" never match.
+COLLECTIVE_AUTHOR_WORDS = (
+    "consortium", "consortia", "group", "groups", "investigators", "investigator",
+    "collaborators", "collaboration", "collaborative", "initiative", "project",
+    "programme", "program", "team", "study", "studies", "biobank", "network",
+    "committee", "alliance", "cohort", "registry", "society", "trialists", "working",
+    "research", "on behalf",
+)
+_COLLECTIVE_AUTHOR = re.compile(
+    r"\b(?:" + "|".join(re.escape(w) for w in COLLECTIVE_AUTHOR_WORDS) + r")\b", re.I
+)
+
+
+def is_collective_author(first_name, last_name=None) -> bool:
+    """True for a group author entry, which every analysis drops before counting.
+
+    A group is either named from a leading "The" ("The 23andMe Research Team", "the
+    Million Veteran Program") or carries one of COLLECTIVE_AUTHOR_WORDS as a whole word
+    anywhere in first + last name."""
+    first = first_name.strip() if isinstance(first_name, str) else ""
+    last = last_name.strip() if isinstance(last_name, str) else ""
+    if first.split()[:1] and first.split()[0].casefold() == "the":
+        return True
+    return bool(_COLLECTIVE_AUTHOR.search(f"{first} {last}"))
 
 
 def _letters(value: str) -> str:

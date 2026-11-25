@@ -355,7 +355,13 @@ def build_authorship_tables(
     authorship_rows = []
     affiliation_rows = []
     for paper in papers.itertuples(index=False):
-        authors = [a for a in parse_listcol(paper.authors) if isinstance(a, dict)]
+        # Group authors are dropped before positions are counted, so first/last author
+        # and team size refer to people only (NG.is_collective_author).
+        authors = [
+            a for a in parse_listcol(paper.authors)
+            if isinstance(a, dict)
+            and not NG.is_collective_author(a.get("first_name"), a.get("last_name"))
+        ]
         for position, author in enumerate(authors, start=1):
             researcher_id = _normalise_text(author.get("researcher_id"))
             author_id = researcher_id or f"unresolved::{paper.id}::{position:04d}"
@@ -2665,13 +2671,53 @@ def figure_captions() -> OrderedDict:
             "Dimensions corpus, 2015-2025, within the Fields of Research UK Biobank publishes in. "
             "(A) Share of author-paper pairs assigned to the Female name category among pairs assigned "
             "Female or Male, by FOR 2020 division, for UK Biobank (with 95% Wilson confidence intervals) "
-            "and for all other Dimensions publications in the same division, re-weighted to UK "
-            "Biobank's publication-year mix in that division. (B) The same comparison by authorship "
-            "role over all divisions, with the corpus re-weighted to UK Biobank's division and year mix. "
+            "and for all other Dimensions publications in the same division. (B) The same comparison "
+            "by authorship role, pooling all divisions in each arm. "
             "Both arms are counted from one Dimensions snapshot with the same name-category method, "
             "including researcher-identity consensus. Name categories are algorithmically inferred, "
             "are not self-identified gender, and exclude authorships whose names could not be "
             "classified; unclassified shares are reported in the accompanying tables."
+        ),
+        "supplementary_figure_08_caption.txt": (
+            "Supplementary Figure 8 | Female name share of UK Biobank authorships against the whole "
+            "Dimensions corpus by publication year, 2015-2025. (A) All FOR 2020 divisions UK Biobank "
+            "publishes in, pooled in each arm: UK Biobank and all "
+            "other Dimensions publications in those divisions. (B-G) The six FOR 2020 groups (four-digit "
+            "codes) with the most UK Biobank publications, each against the rest of the corpus in the "
+            "same group and year; years with fewer than 100 classified UK Biobank pairs are omitted. "
+            "In each panel the upper axis gives the female share: Female among author-paper pairs "
+            "assigned Female or Male. The strip below gives each arm's unclassified share (dashed, open "
+            "markers): pairs whose name could not be assigned Female or Male, as a share of all pairs. "
+            "The two use different denominators and are drawn on separate axes. Both arms use the same "
+            "name-category method, including researcher-identity consensus. Name "
+            "categories are algorithmically inferred and are not self-identified gender."
+        ),
+        "supplementary_figure_09_caption.txt": (
+            "Supplementary Figure 9 | Female name share of UK Biobank first authors against the whole "
+            "Dimensions corpus by publication year, 2015-2025. Same layout as Supplementary Figure 8, "
+            "restricted to first authors of multi-author papers (single-author papers are excluded, as "
+            "in the role tables). (A) All FOR 2020 divisions UK Biobank publishes in, pooled in each "
+            "arm. (B-G) The six FOR 2020 groups (four-digit codes) with the most UK Biobank "
+            "publications, each against the rest of the corpus in the same group and year. Years with "
+            "fewer than 100 classified UK Biobank first authors are omitted. In each panel the upper "
+            "axis gives the female share among first authors assigned Female or Male; the strip below "
+            "gives each arm's unclassified share of all first authors. Both arms use the same "
+            "name-category method, including researcher-identity consensus. Name categories are "
+            "algorithmically inferred and are not self-identified gender."
+        ),
+        "supplementary_figure_10_caption.txt": (
+            "Supplementary Figure 10 | Female name share of UK Biobank last authors against the whole "
+            "Dimensions corpus by publication year, 2015-2025. Same layout as Supplementary Figures 8 "
+            "and 9, restricted to last authors of multi-author papers, a position often held by the "
+            "senior or corresponding author (single-author papers are excluded). (A) All FOR 2020 "
+            "divisions UK Biobank publishes in, pooled in each arm. (B-G) The six FOR 2020 groups "
+            "(four-digit codes) with the most UK Biobank publications, each against the rest of the "
+            "corpus in the same group and year. Years with fewer than 100 classified UK Biobank last "
+            "authors are omitted. In each panel the upper axis gives the female share among last "
+            "authors assigned Female or Male; the strip below gives each arm's unclassified share of "
+            "all last authors. Both arms use the same name-category method, including "
+            "researcher-identity consensus. Name categories are algorithmically inferred and are not "
+            "self-identified gender."
         ),
     })
 

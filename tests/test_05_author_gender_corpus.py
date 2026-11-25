@@ -211,7 +211,33 @@ class ReadingTest(unittest.TestCase):
             fmt, cols, problem = G.authors_layout(pq.ParquetFile(files[1]))
             self.assertEqual(fmt, "struct")
             self.assertEqual(problem, "")
-            self.assertTrue(all(c.split(".")[-1] in ("first_name", "researcher_id") for c in cols))
+            self.assertEqual(sorted(c.split(".")[-1] for c in cols),
+                             ["first_name", "last_name", "researcher_id"])
+
+    def test_group_authors_dropped_before_positions(self):
+        people = [("Anna", "Smith", "ur.1"), ("The 23andMe Research", "Team", "ur.9"),
+                  ("Estonian Biobank Research", "Team", None), ("Mary", "van der Meer", "ur.5")]
+        raw = [{"first_name": f, "last_name": l, "researcher_id": r, "affiliations": []}
+               for f, l, r in people]
+        text = pa.array([json.dumps(raw)])
+        struct = pa.array([raw], type=pa.list_(AUTHOR))
+        a = G.flatten_authors(text, "text", np.array([0]))
+        b = G.flatten_authors(struct, "struct", np.array([0]))
+        pd.testing.assert_frame_equal(a, b)
+        self.assertEqual(a.first_name.tolist(), ["Anna", "Mary"])
+        roles = G.add_roles(a.copy())
+        self.assertEqual(roles.role.tolist(), ["First author", "Last author"])
+
+    def test_collective_author_rule(self):
+        for first, last in [("The", "PRACTICAL Consortium"), ("the Million Veteran", "Program"),
+                            ("23andMe Research", "Team"), ("ADNI", "investigators"),
+                            ("on behalf of the UK Biobank Eye and Vision", "Consortium"),
+                            ("ENIGMA-MDD Working", "Group"), ("Penn Medicine", "BioBank")]:
+            self.assertTrue(NG.is_collective_author(first, last), (first, last))
+        for first, last in [("Dennis", "van der Meer"), ("Borja", "del Pozo Cruz"),
+                            ("Theo", "Smith"), ("Theresa", "Teamsworth"), ("", None), (None, None),
+                            ("J.", "Grouper")]:
+            self.assertFalse(NG.is_collective_author(first, last), (first, last))
 
     def test_repr_cells_parse_like_json(self):
         from utils import data_analysis_03_academic_impact_field_counts as FC
@@ -370,6 +396,63 @@ class ComparisonTest(unittest.TestCase):
         self.assertAlmostEqual(out.loc["All authorships", "background_standardised"], 45.0)
         self.assertAlmostEqual(out.loc["First author", "gap_standardised_pp"], 5.0)
         self.assertTrue(np.isnan(out.loc["Last author", "ukbb_female_share"]))
+
+    def test_years_standardise_to_field_mix(self):
+        # Add a second field in 2016 where UK Biobank is 1:1 and the background 20 % female,
+        # weighted 10:30 to field 42 in UK Biobank's 2016 mix.
+        extra = pd.DataFrame([("ukbb", 2016, "Female", 5), ("ukbb", 2016, "Male", 5),
+                              ("background", 2016, "Female", 20), ("background", 2016, "Male", 80)],
+                             columns=["arm", "year", "gender", "n_authorships"])
+        extra = extra.assign(level="L2", code="49", label="Mathematical Sciences",
+                             role="First author", reason="", n_credit=0.0)
+        out = G.compare_years(pd.concat([self.counts(), extra])).set_index("year")
+        # 2016: UK Biobank 20/40; background crude 60/200; standardised (30x40 + 10x20)/40.
+        self.assertAlmostEqual(out.loc[2016, "ukbb_female_share"], 50.0)
+        self.assertAlmostEqual(out.loc[2016, "background_female_share"], 30.0)
+        self.assertAlmostEqual(out.loc[2016, "background_standardised"], 35.0)
+        self.assertAlmostEqual(out.loc[2016, "gap_standardised_pp"], 15.0)
+        self.assertAlmostEqual(out.loc[2020, "background_standardised"], 60.0)
+        self.assertEqual(set(out.role), {"All authorships"})
+
+    def test_field_years_and_threshold(self):
+        out = G.compare_field_years(self.counts()).set_index("year")
+        self.assertAlmostEqual(out.loc[2016, "background_female_share"], 40.0)
+        self.assertAlmostEqual(out.loc[2020, "gap_pp"], -10.0)
+        kept = G.compare_field_years(self.counts(), min_classified=20)
+        self.assertEqual(kept.year.tolist(), [2016])   # 2020 has 10 classified UK Biobank pairs
+
+    def test_top_fields_rank_by_ukbb_papers(self):
+        papers = pd.DataFrame([
+            ("ukbb", 2016, "L4", "4202", "Epidemiology", 5), ("ukbb", 2020, "L4", "4202", "Epidemiology", 4),
+            ("ukbb", 2016, "L4", "3105", "Genetics", 7),
+            ("background", 2016, "L4", "4905", "Statistics", 100),   # other arm: ignored
+            ("ukbb", 2016, "L2", "42", "Health Sciences", 50),       # other level: ignored
+        ], columns=["arm", "year", "level", "code", "label", "n_papers"])
+        out = G.top_fields(papers, "L4", n=2)
+        self.assertEqual(out.code.tolist(), ["4202", "3105"])
+        self.assertEqual(out.n_papers.tolist(), [9, 7])
+
+    def test_gap_decomposition(self):
+        # Field 42: UK Biobank 30F/30M, corpus 50F/50M. Field 49: UK Biobank 5F/5M (classified
+        # 10), corpus 20F/180M. UK Biobank pooled 35/70 = 50 %; corpus 70/300 = 23.33 %;
+        # corpus at UK Biobank's mix (60:10): (60 x 50 + 10 x 10) / 70 = 44.29 %.
+        rows = [("ukbb", "42", "Female", 30), ("ukbb", "42", "Male", 30),
+                ("background", "42", "Female", 50), ("background", "42", "Male", 50),
+                ("ukbb", "49", "Female", 5), ("ukbb", "49", "Male", 5),
+                ("background", "49", "Female", 20), ("background", "49", "Male", 180)]
+        df = pd.DataFrame(rows, columns=["arm", "code", "gender", "n_authorships"])
+        df = df.assign(level="L2", year=2020, role="First author", reason="", n_credit=0.0,
+                       label=df.code.map({"42": "Health Sciences", "49": "Mathematical Sciences"}))
+        summary, fields = G.decompose_gap(df)
+        row = summary.iloc[0]
+        self.assertAlmostEqual(row.ukbb_female_share, 50.0)
+        self.assertAlmostEqual(row.background_female_share, 70 / 3)
+        self.assertAlmostEqual(row.background_at_ukbb_field_mix, 3100 / 70)
+        self.assertAlmostEqual(row.field_mix_pp + row.within_field_pp, row.gap_pp)
+        self.assertAlmostEqual(fields.within_contribution_pp.sum(), row.within_field_pp)
+        self.assertEqual(fields.code.tolist(), ["42", "49"])          # largest UK Biobank weight first
+        self.assertAlmostEqual(fields.set_index("code").loc["49", "within_contribution_pp"],
+                               10 / 70 * 40)
 
     def test_wilson_matches_05(self):
         from utils import data_analysis_05_author_characteristics as A
