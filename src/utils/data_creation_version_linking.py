@@ -725,6 +725,18 @@ def open_borderline(edges: pd.DataFrame, works: pd.DataFrame) -> pd.Series:
         edges["id_a"].map(work).to_numpy() != edges["id_b"].map(work).to_numpy())
 
 
+def unmatched_decisions(edges: pd.DataFrame, decisions: pd.DataFrame | None) -> pd.DataFrame:
+    """Decisions whose (unordered) id pair is no longer among the proposed pairs — e.g. after
+    a corpus refresh a record was dropped, or a rule change stopped proposing the pair. They
+    change nothing, so the run must say so rather than ignore them silently."""
+    if decisions is None or decisions.empty:
+        return pd.DataFrame(columns=["id_a", "id_b", "decision"])
+    proposed = {(min(a, b), max(a, b)) for a, b in zip(edges["id_a"], edges["id_b"])}
+    keys = [(min(a, b), max(a, b)) for a, b in zip(decisions["id_a"], decisions["id_b"])]
+    missing = [k not in proposed for k in keys]
+    return decisions.loc[missing, ["id_a", "id_b", "decision"]].reset_index(drop=True)
+
+
 # =============================================================================
 # V2 — WORKS
 # =============================================================================

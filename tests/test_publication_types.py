@@ -38,6 +38,10 @@ class AbstractTests(unittest.TestCase):
         self.assertEqual(cls(document_type=None, venue="Proceedings of The Nutrition Society", issue="OCE3")[0], T.ABSTRACT)
         self.assertEqual(cls(venue="Proceedings of The Nutrition Society", issue="OCE1")[0], T.ABSTRACT)
         self.assertEqual(cls(venue="ISEE Conference Abstracts", issue="1")[0], T.ABSTRACT)
+        # AAIC abstracts in Alzheimer's & Dementia, untyped; its articles are not
+        self.assertEqual(cls(document_type=None, doi_n="10.1002/alz.055905")[0], T.ABSTRACT)
+        self.assertEqual(cls(doi_n="10.1002/alz.13512")[0], T.RESEARCH)
+        self.assertEqual(cls(doi_n="10.1002/alz.70012")[0], T.RESEARCH)
 
     def test_full_papers_and_ordinary_supplements_are_research(self):
         self.assertEqual(cls(venue="Proceedings of The Nutrition Society", issue="2")[0], T.RESEARCH)

@@ -81,6 +81,16 @@ class StageSelectionTests(unittest.TestCase):
         self.assertEqual(runner.STAGES[-1].id, "08")
 
 
+class ManifestTests(unittest.TestCase):
+    def test_the_run_records_its_code_and_review_inputs(self):
+        code = runner.code_version()
+        self.assertRegex(code["commit"] or "", r"^[0-9a-f]{40}$")
+        self.assertIn(code["dirty"], (True, False))
+        inputs = runner.review_inputs()
+        self.assertEqual(len(inputs), 3)
+        self.assertTrue(all(v is None or len(v) == 64 for v in inputs.values()))
+
+
 class CredentialTests(unittest.TestCase):
     def test_only_selected_stages_need_keys(self):
         stages = runner.select_stages(only=["06"])

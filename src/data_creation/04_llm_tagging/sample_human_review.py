@@ -1,23 +1,32 @@
-"""Draw a reproducible random sample of three-model TRUE-agreement papers for human review.
+"""Draw the stratified human-review sample for the search route's precision (audit item A3).
 
-Reviewers check whether each sampled paper really used UK Biobank data. The pool is
-every paper where Qwen, Llama3-8B and Mistral-7B all returned `implies_UKB_use: true`
-(consensus.py) AND that is NOT on the UKB Showcase publication list (those are already
-confirmed by UKB itself, so checking them tells us nothing about the LLM additions).
+Reviewers check whether each sampled paper really used UK Biobank data.
 
-Two-step draw, kept so decisions made on the first page version carry over:
-  1. Draw 1 (seed): 100 papers from the full three-model TRUE pool (incl. Showcase),
-     archived as data/validation/human_review_sample_100_draw1_incl_showcase.csv.
-  2. Keep draw-1 papers not on Showcase (a simple random sample of that subset), then
-     top up with a simple random sample from the remaining non-Showcase pool (same seed).
-The union is a simple random sample of n from the non-Showcase pool. Kept papers carry
-`legacy_key` (their draw-1 position, p001..p100) so the review page can map old decisions.
+Pool: search-only papers. These are papers (the publication-filtered unit,
+`shared_showcase.unit_ids("papers")`, 2013–2025) where no version of the work is on the UKB
+Showcase publication list, so the work entered the corpus only through the Dimensions
+full-text search plus the three-model LLM consensus. Showcase papers are confirmed by UKB
+itself and are not reviewed.
+
+Two strata, sampled separately, because a full-text hit can come from the reference list:
+  no_mention  no version's title or abstract names UK Biobank (any spelling, as in the
+              stage-03 search terms) or uses a UKB* acronym. This group is ~520 papers on
+              the 2026-11-30 build, and the review is weighted towards it.
+  mentions    every other search-only paper.
+Each stratum is a simple random sample (seed), so precision is reported per stratum and
+combined with pool-size weights.
 
 Outputs
 - data/validation/human_review_sample_100.csv   (durable record of the sample)
 - <json_out> (optional)                          (records for the review web page)
 
-Run:  python src/data_creation/04_llm_tagging/sample_human_review.py [--n 100] [--seed 20261130] [--json_out PATH]
+Earlier page versions used other draws, archived in data/validation/ as
+human_review_sample_100_draw1_incl_showcase.csv and
+human_review_sample_100_draw2_nonshowcase_records.csv. Papers from draw 1 carry
+`legacy_key` (their draw-1 position), so the page can map decisions saved under it.
+
+Run:  PYTHONPATH=src python src/data_creation/04_llm_tagging/sample_human_review.py \
+          [--n_no_mention 50] [--n_mentions 50] [--seed 20261130] [--json_out PATH]
 """
 
 import argparse
@@ -28,12 +37,20 @@ from pathlib import Path
 
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[3]
-LABELS = ROOT / "data/validation/three_model_combined_labels.csv.gz"
-CORPUS = ROOT / "data/showcase/showcase+/showcase_plus_all_endpoints_wide.parquet"
-OUT_CSV = ROOT / "data/validation/human_review_sample_100.csv"
+from utils import shared_paths as P
+from utils import shared_showcase as S
 
-CORPUS_COLS = ["id", "doi", "journal", "proceedings_title", "source_title", "type", "dimensions_url", "source__showcase"]
+ROOT = Path(__file__).resolve().parents[3]
+OUT_CSV = ROOT / "data/validation/human_review_sample_100.csv"
+DRAW1_CSV = ROOT / "data/validation/human_review_sample_100_draw1_incl_showcase.csv"
+YEARS = (2013, 2025)
+
+# UK Biobank named in any spelling the stage-03 search used (UK Biobank, UK Bio Bank,
+# United Kingdom Bio-bank, ...), plus UKB / UKBB / UKBiobank acronyms.
+NAMES_UKB = re.compile(r"uk[\s-]*bio[\s-]*bank|united[\s-]+kingdom[\s-]+bio[\s-]*bank|\bukb\w*", re.I)
+
+COLS = ["id", "title", "abstract", "year", "type", "doi", "journal", "proceedings_title", "source_title",
+        "dimensions_url", "source__showcase", "work__id"]
 
 
 def venue(row):
@@ -64,54 +81,65 @@ def clean_abstract(text):
     return "\n".join(x for x in paras if x)
 
 
+def search_only_papers():
+    """Search-only papers with a `stratum` column; one row per paper (its canonical record)."""
+    d = pd.read_parquet(P.SHOWCASE_PLUS, columns=COLS)
+    work = d.groupby("work__id")
+    on_showcase = work["source__showcase"].transform(lambda s: s.fillna(False).astype(bool).any())
+    text = d["title"].fillna("").astype(str) + " " + d["abstract"].fillna("").astype(str)
+    named = text.str.contains(NAMES_UKB).groupby(d["work__id"]).transform("any")
+    papers = d["id"].isin(set(S.unit_ids("papers"))) & d["year"].between(*YEARS)
+    out = d[papers & ~on_showcase].copy()
+    out["stratum"] = named[out.index].map({True: "mentions", False: "no_mention"})
+    return out.sort_values("id").reset_index(drop=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=100)
+    ap.add_argument("--n_no_mention", type=int, default=50)
+    ap.add_argument("--n_mentions", type=int, default=50)
     ap.add_argument("--seed", type=int, default=20261130)
     ap.add_argument("--json_out", default=None)
     args = ap.parse_args()
 
-    lab = pd.read_csv(LABELS, usecols=["id", "title", "abstract", "year_int", "three_model_TRUE_agreement"])
-    pool = lab[lab["three_model_TRUE_agreement"]].drop_duplicates("id").sort_values("id").reset_index(drop=True)
-    meta = pd.read_parquet(CORPUS, columns=CORPUS_COLS)
-    pool = pool.merge(meta, on="id", how="left")
+    pool = search_only_papers()
+    sizes = pool["stratum"].value_counts().to_dict()
+    parts = [pool[pool["stratum"] == s].sample(n=n, random_state=args.seed)
+             for s, n in (("no_mention", args.n_no_mention), ("mentions", args.n_mentions))]
+    # Interleave the strata in a seeded random order, so reviewers meet them mixed.
+    sample = pd.concat(parts).sample(frac=1, random_state=args.seed).reset_index(drop=True)
 
-    draw1 = pool.sample(n=args.n, random_state=args.seed).reset_index(drop=True)
-    draw1["legacy_key"] = [f"p{i:03d}" for i in range(1, len(draw1) + 1)]
-    is_sc = lambda d: d["source__showcase"].fillna(False).astype(bool)
-    kept = draw1[~is_sc(draw1)]
-    pool_ns = pool[~is_sc(pool)]
-    rest = pool_ns[~pool_ns["id"].isin(kept["id"])]
-    topup = rest.sample(n=args.n - len(kept), random_state=args.seed).assign(legacy_key="")
-    sample = pd.concat([kept, topup], ignore_index=True)
-    pool = pool_ns
-
+    legacy = {}
+    if DRAW1_CSV.exists():
+        d1 = pd.read_csv(DRAW1_CSV, usecols=["review_no", "id"])
+        legacy = {i: f"p{int(n):03d}" for n, i in zip(d1["review_no"], d1["id"])}
+    sample["legacy_key"] = sample["id"].map(legacy).fillna("")
     sample["venue"] = sample.apply(venue, axis=1)
     sample["review_no"] = range(1, len(sample) + 1)
-    sample["pool_size"] = len(pool)
+    sample["stratum_pool_size"] = sample["stratum"].map(sizes)
     sample["seed"] = args.seed
 
-    keep = ["review_no", "legacy_key", "id", "year_int", "type", "venue", "doi", "dimensions_url", "source__showcase", "title", "abstract", "pool_size", "seed"]
+    keep = ["review_no", "stratum", "stratum_pool_size", "legacy_key", "id", "year", "type", "venue", "doi",
+            "dimensions_url", "title", "abstract", "seed"]
     sample[keep].to_csv(OUT_CSV, index=False)
-    print(f"pool={len(pool):,}  sample={len(sample)}  kept_from_draw1={len(kept)}  showcase={int(is_sc(sample).sum())}  -> {OUT_CSV}")
+    print(f"search-only papers={len(pool):,} {sizes}  sample={sample['stratum'].value_counts().to_dict()}  -> {OUT_CSV}")
 
     if args.json_out:
-        recs = []
-        for r in sample.itertuples():
-            recs.append({
-                "n": int(r.review_no),
-                "id": r.id,
-                "legacy": r.legacy_key,
-                "year": None if pd.isna(r.year_int) else int(r.year_int),
-                "type": r.type if isinstance(r.type, str) else "",
-                "venue": r.venue,
-                "doi": r.doi if isinstance(r.doi, str) else "",
-                "url": r.dimensions_url if isinstance(r.dimensions_url, str) else "",
-                "title": r.title if isinstance(r.title, str) else "",
-                "abstract": clean_abstract(r.abstract),
-            })
-        out = {"meta": {"pool": len(pool), "n": len(recs), "seed": args.seed}, "papers": recs}
-        Path(args.json_out).write_text(json.dumps(out, ensure_ascii=False))
+        recs = [{
+            "n": int(r.review_no),
+            "id": r.id,
+            "legacy": r.legacy_key,
+            "stratum": r.stratum,
+            "year": None if pd.isna(r.year) else int(r.year),
+            "type": r.type if isinstance(r.type, str) else "",
+            "venue": r.venue,
+            "doi": r.doi if isinstance(r.doi, str) else "",
+            "url": r.dimensions_url if isinstance(r.dimensions_url, str) else "",
+            "title": r.title if isinstance(r.title, str) else "",
+            "abstract": clean_abstract(r.abstract),
+        } for r in sample.itertuples()]
+        meta = {"pool": len(pool), "strata": sizes, "n": len(recs), "seed": args.seed}
+        Path(args.json_out).write_text(json.dumps({"meta": meta, "papers": recs}, ensure_ascii=False))
         print(f"json -> {args.json_out}")
 
 

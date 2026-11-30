@@ -321,6 +321,14 @@ class BorderlineTests(unittest.TestCase):
         self.assertEqual(conflict[["id_a", "id_b"]].values.tolist(), [["pub.1", "pub.3"]])
         self.assertEqual(works.at["pub.1", "work__id"], "pub.2")
 
+    def test_decisions_matching_no_pair_are_reported(self):
+        edges = pd.DataFrame({"id_a": ["pub.1"], "id_b": ["pub.2"], "status": ["borderline"]})
+        decisions = pd.DataFrame({"id_a": ["pub.2", "pub.7"], "id_b": ["pub.1", "pub.8"],
+                                  "decision": ["accept", "reject"]})
+        stale = V.unmatched_decisions(edges, decisions)
+        self.assertEqual(stale[["id_a", "id_b"]].values.tolist(), [["pub.7", "pub.8"]])
+        self.assertTrue(V.unmatched_decisions(edges, None).empty)
+
     def test_the_review_queue_skips_pairs_already_in_one_work(self):
         # pub.1-pub.2 accepted, pub.2-pub.3 accepted: a borderline pub.1-pub.3 needs no review
         edges = pd.DataFrame({"id_a": ["pub.1", "pub.2", "pub.1", "pub.1"],

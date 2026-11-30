@@ -713,6 +713,29 @@ def write_summary(ctx: Context, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
+def code_version() -> dict:
+    """The git commit the run used, and whether tracked code differed from it (a dirty tree
+    means the run cannot be reproduced from the commit alone)."""
+    def git(*args):
+        try:
+            return subprocess.run(["git", *args], cwd=P.ROOT, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+
+    commit = git("rev-parse", "HEAD")
+    changed = git("status", "--porcelain", "--untracked-files=no", "--", "src", "tests")
+    return {"commit": commit, "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "dirty": None if changed is None else bool(changed),
+            "dirty_files": changed.splitlines()[:20] if changed else []}
+
+
+def review_inputs() -> dict:
+    """Hand-made inputs that change the corpus: their path and sha256 (None if absent)."""
+    return {P.raw_path(path): file_sha256(path) if path.is_file() else None
+            for path in (P.VERSION_REVIEW_DECISIONS, P.PUBLICATION_OVERRIDES, P.RETRACTION_WATCH)}
+
+
 def write_manifest(ctx: Context, run_id: str, rows: list[dict], started: str) -> None:
     manifest = {
         "run_id": run_id,
@@ -721,6 +744,8 @@ def write_manifest(ctx: Context, run_id: str, rows: list[dict], started: str) ->
                   else f"stage 10: {P.raw_path(P.PUBLICATIONS_INPUT)}" if P.PUBLICATIONS_INPUT.exists()
                   else "development: archived corpus"),
         "sources": {"showcase": P.raw_path(P.SHOWCASE_MATCH), "labels": P.raw_path(P.LLM_LABELS)},
+        "code": code_version(),
+        "review_inputs": review_inputs(),
         "snapshot": ctx.snapshot.name if ctx.snapshot else None,
         "started_utc": started,
         "updated_utc": datetime.now(timezone.utc).isoformat(),

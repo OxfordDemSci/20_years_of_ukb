@@ -14,7 +14,9 @@ them as. Two stages use these rules, and they must use the SAME ones:
 THE RULES
 ---------
 conference abstract  any of: document_type CONFERENCE_ABSTRACT; an ISMRM record (DOI prefix
-                     10.58530 — Dimensions types them CONFERENCE_PAPER); a *Proceedings of The
+                     10.58530 — Dimensions types them CONFERENCE_PAPER); an AAIC abstract
+                     (Alzheimer's & Dementia DOI 10.1002/alz.0NNNNN, some untyped); a
+                     *Proceedings of The
                      Nutrition Society* item in an OCE issue (meeting abstracts, untyped or
                      typed RESEARCH_ARTICLE); a venue named "... Conference Abstracts" (ISEE).
                      Full conference papers (IEEE EMBC, PSB, LNCS/MICCAI chapters) are NOT
@@ -70,6 +72,10 @@ RECORD_CLASSES = (PREPRINT, RETRACTED, RETRACTION_NOTICE, CORRECTION, ABSTRACT, 
 NOT_PUBLICATION = (RETRACTION_NOTICE, CORRECTION, ABSTRACT, NON_RESEARCH)
 
 ISMRM_DOI_PREFIX = "10.58530/"
+#: AAIC meeting abstracts in Alzheimer's & Dementia's supplements: 10.1002/alz.0NNNNN.
+#: 2026-11-30: 265 typed CONFERENCE_ABSTRACT + 2 untyped; no research article has the form
+#: (articles are 10.1002/alz.1NNNN / alz.7NNNN, 5 digits).
+_AAIC_DOI = re.compile(r"^10\.1002/alz\.0\d{5}$")
 NUTRITION_SOCIETY = "proceedings of the nutrition society"
 _OCE_ISSUE = re.compile(r"^\s*OCE\s*\d", re.IGNORECASE)
 _CONFERENCE_ABSTRACTS_VENUE = re.compile(r"conference abstracts\s*$", re.IGNORECASE)
@@ -102,6 +108,8 @@ def abstract_reason(document_type, doi_n, issue, venue) -> str | None:
         return "document_type CONFERENCE_ABSTRACT"
     if _text(doi_n).lower().startswith(ISMRM_DOI_PREFIX):
         return "ISMRM proceedings (DOI 10.58530)"
+    if _AAIC_DOI.match(_text(doi_n).lower()):
+        return "AAIC abstract (DOI 10.1002/alz.0NNNNN)"
     name = _text(venue)
     if name.lower() == NUTRITION_SOCIETY and _OCE_ISSUE.match(_text(issue)):
         return f"Proc Nutr Soc meeting issue {_text(issue)}"

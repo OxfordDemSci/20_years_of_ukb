@@ -96,6 +96,10 @@ def main(argv=None) -> int:
     edges = V.find_pairs(attrs)
     decisions = pd.read_csv(args.decisions, dtype=str) if args.decisions.is_file() else None
     edges = V.apply_decisions(edges, decisions)
+    stale = V.unmatched_decisions(edges, decisions)
+    if len(stale):
+        print(f"  WARNING {len(stale)} review decisions match no proposed pair (no effect), e.g. "
+              f"{stale.head(3).to_dict('records')} — re-review them in the new queue")
     works = V.cluster_works(attrs, edges).reindex(corpus["id"])
     print(f"V1 {len(edges):,} pairs: " + ", ".join(f"{k} {v:,}" for k, v in edges["status"].value_counts().items()))
     print(f"V2 {len(works):,} records -> {int(works['work__is_canonical'].sum()):,} works "
@@ -157,12 +161,16 @@ def main(argv=None) -> int:
     V.summarise(edges, works, attrs, rollup, sources).to_csv(
         args.build_dir / "version_linking_report.csv", index=False)
     print(f"review queue: {len(queue):,} borderline pairs -> {P.raw_path(args.build_dir / 'version_review_queue.csv')}"
-          + (f" ({len(decisions):,} decisions applied)" if decisions is not None else ""))
+          + (f" ({len(decisions) - len(stale):,} of {len(decisions):,} decisions matched a pair)"
+             if decisions is not None else ""))
 
     status = {"checks": [{"name": c.name, "ok": c.ok, "detail": c.detail, "examples": c.examples}
                          for c in checks],
               "written_utc": datetime.now(timezone.utc).isoformat(),
-              "citing_beyond_paging_limit": too_big}
+              "citing_beyond_paging_limit": too_big,
+              "review_decisions": None if decisions is None else {
+                  "rows": len(decisions), "matched": len(decisions) - len(stale),
+                  "unmatched": stale.to_dict("records")}}
     failed = [c.name for c in checks if not c.ok]
     if failed or args.no_write:
         status["corpus_written"] = False
