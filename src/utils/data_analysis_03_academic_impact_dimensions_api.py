@@ -653,12 +653,9 @@ def cmd_counts(args: argparse.Namespace) -> None:
     print(f"whole-database publications {years[0]}-{years[-1]}: "
           f"{sum(totals.values()):,}")
 
-    extra = background_filter(args)
-    if extra:
-        print(f"background: {args.background} ({extra})")
     per_year = {}
     for i, y in enumerate(years, 1):
-        per_year[y] = facet_counts(api, field, y, aggregate, extra)
+        per_year[y] = facet_counts(api, field, y, aggregate)
         print(f"  {y}: {len(per_year[y]):,} categories, "
               f"{sum(int(r['count']) for r in per_year[y]):,} paper-category pairs "
               f"({i}/{len(years)})", flush=True)
@@ -1125,9 +1122,12 @@ def cmd_whole(args: argparse.Namespace) -> None:
     api = Dimensions(load_config(Path(args.config), args.instance), sleep=args.sleep)
     aggregate = list(DEFAULT_AGGREGATES)
 
+    extra = background_filter(args)
+    if extra:
+        print(f"background: {args.background} ({extra})")
     per_year = {}
     for i, y in enumerate(years, 1):
-        per_year[y] = facet_counts(api, field, y, aggregate)
+        per_year[y] = facet_counts(api, field, y, aggregate, extra)
         print(f"  {y}: {len(per_year[y]):,} categories ({i}/{len(years)})", flush=True)
     whole = build_counts_table(per_year, codes, args.category, "whole", aggregate)
 

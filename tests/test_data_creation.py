@@ -112,6 +112,43 @@ class ResearchBackgroundTests(unittest.TestCase):
         self.assertIn(f"where year=2020 and {research} return", api.dsl[0])
         self.assertIn("document_type", API.RECORD_FIELDS)
 
+    def test_whole_and_percentiles_send_the_filter_in_every_query(self):
+        """The 2026-11-30 bug: the filter reached `counts`, not `whole`. Run both modes on a
+        fake client and check every whole-database query."""
+        from types import SimpleNamespace
+        from utils import data_analysis_03_academic_impact_dimensions_api as API
+        research = API.BACKGROUNDS["research"]
+        sent = []
+
+        class FakeDimensions:
+            n_queries = 0
+            def __init__(self, *a, **k): pass
+            def query(self, dsl):
+                sent.append(dsl)
+                FakeDimensions.n_queries += 1
+                if "return category_for_2020" in dsl:
+                    return {"category_for_2020": [{"id": "80003", "name": "32 Biomedical and Clinical Sciences",
+                                                   "count": 1000, "citations_total": 9000.0, "citations_avg": 9.0,
+                                                   "citations_median": 3.0, "fcr_gavg": 1.0}]}
+                if "return year" in dsl:
+                    return {"year": [{"id": 2020, "count": 1000, "citations_total": 9000.0, "citations_avg": 9.0}],
+                            "_stats": {"total_count": 1000}}
+                k = int(dsl.split("times_cited>=")[1].split()[0]) if "times_cited>=" in dsl else 0
+                return {"_stats": {"total_count": max(0, 1000 - 40 * k)}}
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(API, "Dimensions", FakeDimensions), patch.object(API, "load_config", lambda *a, **k: {}):
+            args = SimpleNamespace(year_min=2020, year_max=2020, category="for", codes=str(API.DEFAULT_CODES_CSV),
+                                   out=tmp, config="x", instance="live", sleep=0, background="research")
+            API.cmd_whole(args)
+            pd.DataFrame([{"year": 2020, "level": "L2", "code": "32", "n_papers": 50}]).to_parquet(
+                Path(tmp) / "counts.for.ukbb.parquet", index=False)
+            API.cmd_percentiles(SimpleNamespace(**vars(args), percentiles="10,50", percentile=10.0, min_ukbb=10,
+                                                remeasure=True, min_papers=200, checkpoint=25))
+        self.assertGreater(len(sent), 5)
+        missing = [q for q in sent if research not in q]
+        self.assertEqual(missing, [], "every whole-database query must carry the research filter")
+
     def test_the_uk_biobank_arm_keeps_research_articles_reviews_and_letters(self):
         stage = _load("07_field_thresholds/field_thresholds.py", "field_thresholds")
         self.assertTrue(stage.is_research("article", "LETTER_TO_EDITOR"))
