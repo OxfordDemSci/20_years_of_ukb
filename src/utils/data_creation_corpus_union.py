@@ -33,6 +33,8 @@ import json
 import re
 from typing import Iterable, Mapping, Protocol, Sequence
 
+from pathlib import Path
+
 import pandas as pd
 
 from utils.data_creation_version_linking import norm_doi, norm_pmid
@@ -83,11 +85,23 @@ def read_showcase_ids(path) -> pd.DataFrame:
     return frame.drop_duplicates("id")
 
 
-def read_llm_labels(path) -> pd.DataFrame:
-    """04's combined labels: one row per search candidate with its TRUE-vote count."""
-    frame = pd.read_csv(path, usecols=["id", "year", "n_true_votes"], dtype={"id": str})
-    if frame["id"].duplicated().any():
-        raise ValueError(f"{path}: duplicate candidate ids")
+def read_llm_labels(paths) -> pd.DataFrame:
+    """04's combined labels: one row per search candidate with its TRUE-vote count. `paths`
+    is one file or several (one per search, e.g. 2013–2025 and 2026), read in the order
+    given. An id labelled in more than one file keeps the LAST file's label (a later search
+    re-labels it); how many did is in `frame.attrs["relabelled"]`."""
+    paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
+    parts = []
+    for order, path in enumerate(paths):
+        frame = pd.read_csv(path, usecols=["id", "year", "n_true_votes"], dtype={"id": str})
+        if frame["id"].duplicated().any():
+            raise ValueError(f"{path}: duplicate candidate ids")
+        parts.append(frame.assign(_order=order))
+    frame = pd.concat(parts, ignore_index=True)
+    relabelled = int(frame["id"].duplicated().sum())
+    frame = (frame.sort_values("_order", kind="stable").drop_duplicates("id", keep="last")
+             .drop(columns="_order").reset_index(drop=True))
+    frame.attrs["relabelled"] = relabelled
     return frame
 
 

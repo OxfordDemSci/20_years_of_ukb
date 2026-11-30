@@ -7,12 +7,25 @@ which data-creation stage 10 unions with the showcase list. The former stage 2 (
 hits found in the BMRC corpus copy) is retired: it could only drop hits, never add one.
 
 The key is read from the environment (DIMENSIONS_API_KEY, or the repository secret's name
-DIMENSION_KEY), never from this file. The years are those the 2026-11 labels cover.
+DIMENSION_KEY), never from this file.
 
-    DIMENSIONS_API_KEY=... UKB_SEARCH_OUTPUT_DIR=<dir> python BMRC_stage1_string_match_API.py
+YEARS. Data creation keeps every year; the 2013–2025 window belongs to the analyses only.
+The 2026-11 labels cover 2013–2025. A later search adds years without touching them:
+
+    # e.g. 2026 only -> matched_ukb_full_api_with_abstract_2026-2026.csv; label it with 04
+    # and save the labels as data/validation/three_model_combined_labels_2026.csv.gz —
+    # stage 10 unions every three_model_combined_labels*.csv* file (P.LLM_LABEL_FILES).
+    DIMENSIONS_API_KEY=... UKB_SEARCH_OUTPUT_DIR=<dir> python BMRC_stage1_string_match_API.py \
+        --start-year 2026 --end-year 2026
+
+The term-year cache is keyed by term and year, so re-searching a year re-uses its cached
+hits; delete that year's cache files to pick up records Dimensions added since (e.g. the
+last, still-growing year).
 """
 from __future__ import annotations
 
+import argparse
+import datetime
 import io
 import os
 import re
@@ -25,6 +38,7 @@ import pandas as pd
 OUTPUT_DIR = os.environ.get("UKB_SEARCH_OUTPUT_DIR", "/well/mills/projects/scientometric/data_copy_script")
 CACHE_DIR = f"{OUTPUT_DIR}/ukb_term_year_cache_no_acronym"
 
+# The 2013–2025 search wrote these names; other year spans add "_<start>-<end>".
 API_RAW_CSV = f"{OUTPUT_DIR}/matched_ukb_full_api_raw_1.csv"
 API_MATCHED_CSV = f"{OUTPUT_DIR}/matched_ukb_full_api_with_abstract_1.csv"
 
@@ -32,9 +46,18 @@ LIMIT = 1000
 SLEEP_SECONDS = 0.25
 MAX_RETRIES = 8
 
-# The analysis window (shared_analysis_window): the 2026-11 labels were cut to it.
+# Defaults: from 2013 (the first search year) to the current calendar year.
 START_YEAR = 2013
-END_YEAR = 2025
+END_YEAR = datetime.date.today().year
+
+
+def output_paths(start: int, end: int) -> tuple[str, str]:
+    """(raw, de-duplicated) CSV paths for a year span; 2013–2025 keeps its original names."""
+    if (start, end) == (2013, 2025):
+        return API_RAW_CSV, API_MATCHED_CSV
+    tag = f"{start}-{end}"
+    return (f"{OUTPUT_DIR}/matched_ukb_full_api_raw_{tag}.csv",
+            f"{OUTPUT_DIR}/matched_ukb_full_api_with_abstract_{tag}.csv")
 
 SEARCH_TERMS = [
     '"UK Biobank"',
@@ -164,13 +187,21 @@ def scrape_term_year(dsl, term: str, year: int) -> pd.DataFrame:
     return out
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Dimensions full-text search for UK Biobank name variants")
+    parser.add_argument("--start-year", type=int, default=START_YEAR)
+    parser.add_argument("--end-year", type=int, default=END_YEAR)
+    args = parser.parse_args(argv)
+    start_year, end_year = args.start_year, args.end_year
+    if start_year > end_year:
+        raise SystemExit("--start-year is after --end-year")
+    raw_csv, matched_csv = output_paths(start_year, end_year)
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     os.makedirs(CACHE_DIR, exist_ok=True)
 
     p("=" * 100)
     p("Stage 1: notebook-style UKB Dimensions scrape, without UKB/UKBB acronym-only terms")
-    p(f"Years: {START_YEAR}-{END_YEAR}")
+    p(f"Years: {start_year}-{end_year}")
     p(f"Number of terms: {len(SEARCH_TERMS)}")
     p(f"Cache dir: {CACHE_DIR}")
     p("=" * 100)
@@ -183,11 +214,11 @@ def main():
 
     all_parts = []
     start_all = time.time()
-    total_iters = len(SEARCH_TERMS) * (END_YEAR - START_YEAR + 1)
+    total_iters = len(SEARCH_TERMS) * (end_year - start_year + 1)
     done = 0
 
     for term in SEARCH_TERMS:
-        for year in range(START_YEAR, END_YEAR + 1):
+        for year in range(start_year, end_year + 1):
             done += 1
             t0 = time.time()
 
@@ -227,16 +258,16 @@ def main():
             .reset_index(drop=True)
         )
 
-    raw_df.to_csv(API_RAW_CSV, index=False)
-    dedup_df.to_csv(API_MATCHED_CSV, index=False)
+    raw_df.to_csv(raw_csv, index=False)
+    dedup_df.to_csv(matched_csv, index=False)
 
     total_elapsed = (time.time() - start_all) / 60
     p("=" * 100)
     p("[STAGE 1 DONE]")
     p(f"Raw rows across term-year searches : {len(raw_df)}")
     p(f"Unique matched publication ids     : {len(dedup_df)}")
-    p(f"Raw API CSV                        : {API_RAW_CSV}")
-    p(f"Deduplicated API CSV               : {API_MATCHED_CSV}")
+    p(f"Raw API CSV                        : {raw_csv}")
+    p(f"Deduplicated API CSV               : {matched_csv}")
     p(f"Total runtime                      : {total_elapsed:.2f} min")
     p("=" * 100)
 

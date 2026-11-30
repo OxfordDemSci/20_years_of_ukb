@@ -600,9 +600,13 @@ def load_or_classify(
     *,
     cache_path: Path | None = None,
     force: bool = False,
+    window: bool = True,
     **kwargs: Any,
 ):
     """Load saved labels or reconstruct them from the classification cache.
+
+    `window=False` (data-creation stage 08) classifies and writes every year; analyses
+    keep the default, and a loaded table is always cut to the 2013–2025 window.
 
     If `out_path` already exists it is read and filtered for the analysis window;
     the saved file is preserved, and re-deriving labels is never accidental.
@@ -612,7 +616,7 @@ def load_or_classify(
     import pandas as pd
     from utils.shared_analysis_window import filter_analysis_window
 
-    if df is not None:
+    if df is not None and window:
         df = filter_analysis_window(df)
     out_path = Path(out_path)
     if out_path.exists() and not force:

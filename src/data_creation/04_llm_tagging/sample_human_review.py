@@ -43,7 +43,9 @@ from utils import shared_showcase as S
 ROOT = Path(__file__).resolve().parents[3]
 OUT_CSV = ROOT / "data/validation/human_review_sample_100.csv"
 DRAW1_CSV = ROOT / "data/validation/human_review_sample_100_draw1_incl_showcase.csv"
-YEARS = (2013, 2025)
+from utils.shared_analysis_window import ANALYSIS_END_YEAR, ANALYSIS_START_YEAR  # noqa: E402
+
+YEARS = (ANALYSIS_START_YEAR, ANALYSIS_END_YEAR)   # the audit estimates precision for the analysed papers
 
 # UK Biobank named in any spelling the stage-03 search used (UK Biobank, UK Bio Bank,
 # United Kingdom Bio-bank, ...), plus UKB / UKBB / UKBiobank acronyms.

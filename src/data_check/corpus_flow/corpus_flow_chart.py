@@ -41,7 +41,8 @@ WINDOW = (2013, 2025)
 # =============================================================================
 def counts() -> dict:
     union = json.loads((P.CORPUS_BUILD / "corpus_union_report.json").read_text())
-    labels = pd.read_csv(P.LLM_LABELS, usecols=["n_true_votes"])
+    from utils.data_creation_corpus_union import read_llm_labels
+    labels = read_llm_labels(P.LLM_LABEL_FILES)
     pairs = pd.read_csv(P.CORPUS_BUILD / "version_linking_report.csv")
     pairs = dict(zip(pairs["metric"], pairs["value"]))
     c = pd.read_parquet(P.SHOWCASE_PLUS, columns=[

@@ -200,7 +200,12 @@ def mixed_works(frame: pd.DataFrame, classes: pd.Series) -> list:
 # REPORT
 # =============================================================================
 def report(frame: pd.DataFrame, pub: pd.DataFrame, rw: T.RetractionWatch | None,
-           window=(2013, 2025)) -> pd.DataFrame:
+           window=None) -> pd.DataFrame:
+    """Counts per record class and per exclusion, for all years and (reporting only) for
+    the analyses' window (default `shared_analysis_window`); nothing is cut by year."""
+    if window is None:
+        from utils.shared_analysis_window import ANALYSIS_END_YEAR, ANALYSIS_START_YEAR
+        window = (ANALYSIS_START_YEAR, ANALYSIS_END_YEAR)
     rows = [{"metric": "records", "value": len(frame)}]
     for cls, n in pub["pub__record_class"].value_counts().items():
         rows.append({"metric": f"records of class {cls}", "value": int(n)})

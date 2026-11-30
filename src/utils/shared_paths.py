@@ -191,6 +191,11 @@ def _newest(directory: Path, pattern: str, fallback: str) -> Path:
 SHOWCASE_MATCH = _newest(DATA, "ukb_showcase_dimensions_id_title_*.csv",
                          "ukb_showcase_dimensions_id_title.csv")
 LLM_LABELS = VALIDATION / "three_model_combined_labels.csv.gz"
+#: Every search label file stage 10 unions, in name order: the 2013–2025 file above, then
+#: later searches named three_model_combined_labels_<years>.csv.gz (e.g. _2026). Data
+#: creation keeps every year; the 2013–2025 window is applied only by the analyses.
+LLM_LABEL_FILES = (sorted(VALIDATION.glob("three_model_combined_labels*.csv*"))
+                   if VALIDATION.is_dir() else []) or [LLM_LABELS]
 # Dated copies of the public showcase list (keyless TSV) that stage 10 joins on PMID/DOI to
 # give each record its showcase pub_ids. A source kept across runs, like POLICY_FULLTEXT.
 SHOWCASE_LISTS = SHOWCASE / "lists"

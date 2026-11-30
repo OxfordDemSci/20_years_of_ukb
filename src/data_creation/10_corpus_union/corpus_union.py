@@ -62,7 +62,9 @@ def showcase_list(download: bool, directory: Path, log=print):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     parser.add_argument("--showcase", type=Path, default=P.SHOWCASE_MATCH)
-    parser.add_argument("--labels", type=Path, default=P.LLM_LABELS)
+    parser.add_argument("--labels", type=Path, nargs="+", default=P.LLM_LABEL_FILES,
+                        help="search label files, unioned in order (default: every "
+                             "three_model_combined_labels*.csv* in data/validation)")
     parser.add_argument("--build-dir", type=Path, default=P.CORPUS_BUILD)
     parser.add_argument("--out", type=Path, default=P.PUBLICATIONS_INPUT)
     parser.add_argument("--archive-source", type=Path, default=None,
@@ -74,16 +76,20 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     install_keyed_api_guard()
 
-    for path in (args.showcase, args.labels):
+    for path in (args.showcase, *args.labels):
         if not path.is_file():
             print(f"missing input {P.raw_path(path)}", file=sys.stderr)
             return 1
     showcase = U.read_showcase_ids(args.showcase)
     labels = U.read_llm_labels(args.labels)
+    label_names = " + ".join(P.raw_path(p) for p in args.labels)
+    print(f"search labels: {len(labels):,} candidates, years {labels['year'].min()}–{labels['year'].max()}, "
+          f"from {label_names}" + (f"; {labels.attrs['relabelled']:,} re-labelled by a later file"
+                                   if labels.attrs.get("relabelled") else ""))
     union = U.union_sources(showcase, labels)
     print(f"U1 union: {len(union):,} ids — showcase {int(union.source__showcase.sum()):,} "
           f"({P.raw_path(args.showcase)}), search 3/3 TRUE {int(union.source__search_llm.sum()):,} "
-          f"({P.raw_path(args.labels)}), both {int((union.source__showcase & union.source__search_llm).sum()):,}")
+          f"({label_names}), both {int((union.source__showcase & union.source__search_llm).sum()):,}")
     args.build_dir.mkdir(parents=True, exist_ok=True)
     union.to_parquet(args.build_dir / "union.parquet", index=False)
 
@@ -114,7 +120,7 @@ def main(argv=None) -> int:
     unresolved.to_csv(args.build_dir / "unresolved_ids.csv", index=False)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     U.write_publications(pubs, args.out)
-    report.update({"inputs": {"showcase": P.raw_path(args.showcase), "labels": P.raw_path(args.labels)},
+    report.update({"inputs": {"showcase": P.raw_path(args.showcase), "labels": [P.raw_path(p) for p in args.labels]},
                    "mode": "offline" if args.archive_source else "live",
                    "written_utc": datetime.now(timezone.utc).isoformat(),
                    "output": P.raw_path(args.out)})

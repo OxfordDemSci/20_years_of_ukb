@@ -68,6 +68,28 @@ class UnionTests(unittest.TestCase):
                 U.read_showcase_ids(path)
 
 
+class LabelFileTests(unittest.TestCase):
+    """A later search (e.g. 2026) adds its own label file; stage 10 unions them all."""
+
+    def test_several_label_files_are_unioned_and_a_later_file_relabels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, later = Path(tmp) / "three_model_combined_labels.csv.gz", Path(tmp) / "three_model_combined_labels_2026.csv.gz"
+            pd.DataFrame({"id": ["pub.1", "pub.2"], "year": [2024, 2025], "n_true_votes": [3, 1]}).to_csv(base, index=False)
+            pd.DataFrame({"id": ["pub.2", "pub.3"], "year": [2025, 2026], "n_true_votes": [3, 3]}).to_csv(later, index=False)
+            self.assertEqual(sorted(Path(tmp).glob("three_model_combined_labels*.csv*")), [base, later])
+            labels = U.read_llm_labels([base, later])
+            self.assertEqual(dict(zip(labels["id"], labels["n_true_votes"])), {"pub.1": 3, "pub.2": 3, "pub.3": 3})
+            self.assertEqual(labels.attrs["relabelled"], 1)
+            self.assertEqual(int(labels["year"].max()), 2026)          # no year cap in data creation
+            self.assertEqual(len(U.read_llm_labels(base)), 2)          # one path still works
+            pd.DataFrame({"id": ["pub.1", "pub.1"], "year": [2024, 2024], "n_true_votes": [3, 3]}).to_csv(later, index=False)
+            with self.assertRaises(ValueError):
+                U.read_llm_labels([base, later])
+
+    def test_the_default_includes_the_2013_2025_labels(self):
+        self.assertIn(P.LLM_LABELS, P.LLM_LABEL_FILES)
+
+
 class CollectTests(unittest.TestCase):
     def test_outward_inward_and_chains_are_followed_and_marked(self):
         records = [

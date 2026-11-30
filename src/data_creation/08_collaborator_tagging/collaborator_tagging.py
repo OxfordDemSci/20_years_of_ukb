@@ -18,8 +18,8 @@ already in the cache is free. A pass that leaves any set unclassified raises and
 table (D25).
 
 The corpus is read with exactly the columns `04_non_academic.ipynb` reads for this step,
-and `load_or_classify` applies the shared 2013–2025 window, so the table is the one the
-notebook would have written.
+and every year is classified (`window=False`): data creation keeps all years, and the
+notebook cuts the loaded table to the shared 2013–2025 window.
 
 USAGE
 -----
@@ -73,6 +73,7 @@ def main(argv=None) -> int:
         out_path=args.out,
         cache_path=args.cache,
         force=True,                 # the runner archived the old table; always rebuild
+        window=False,               # every year; the analyses apply 2013–2025 on load
         allow_api=args.allow_api,
         model=CLS.DEFAULT_MODEL,
         effort=CLS.DEFAULT_EFFORT,

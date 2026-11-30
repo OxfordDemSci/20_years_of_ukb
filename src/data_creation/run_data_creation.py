@@ -743,7 +743,8 @@ def write_manifest(ctx: Context, run_id: str, rows: list[dict], started: str) ->
         "input": (P.raw_path(ctx.publications) if ctx.publications
                   else f"stage 10: {P.raw_path(P.PUBLICATIONS_INPUT)}" if P.PUBLICATIONS_INPUT.exists()
                   else "development: archived corpus"),
-        "sources": {"showcase": P.raw_path(P.SHOWCASE_MATCH), "labels": P.raw_path(P.LLM_LABELS)},
+        "sources": {"showcase": P.raw_path(P.SHOWCASE_MATCH),
+                    "labels": [P.raw_path(p) for p in P.LLM_LABEL_FILES]},
         "code": code_version(),
         "review_inputs": review_inputs(),
         "snapshot": ctx.snapshot.name if ctx.snapshot else None,
@@ -790,7 +791,8 @@ def main(argv=None) -> int:
         print("step-01 input:", P.raw_path(args.publications) if args.publications
               else "stage 10's records " + P.raw_path(P.PUBLICATIONS_INPUT)
               + (" (offline: the archived corpus's rows for them)" if args.offline else ""))
-        print("stage-10 sources:", P.raw_path(P.SHOWCASE_MATCH), "+", P.raw_path(P.LLM_LABELS))
+        print("stage-10 sources:", P.raw_path(P.SHOWCASE_MATCH), "+",
+              " + ".join(P.raw_path(p) for p in P.LLM_LABEL_FILES))
         print("stages:", ", ".join(f"{s.id} {s.name}" for s in stages))
         if not args.offline:
             missing = missing_credentials(stages, args.allow_classification, environ)
