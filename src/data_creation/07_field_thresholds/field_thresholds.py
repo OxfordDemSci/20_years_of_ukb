@@ -21,9 +21,19 @@ up again by its DOI, then by its PMID. A hit supplies that paper's citation colu
 logged in `id_remap.csv`; the corpus `id` itself is never rewritten, because it is the
 join key everywhere. A paper found by neither keeps its previous values, and is counted.
 
+TWO BACKGROUNDS (A4, authors 2026-11-30). The pass above measures every record
+(`P.FOR_COUNTS_API`: the sensitivity). A second pass measures a `research` background —
+journal research articles, reviews and letters (`type="article"` and those
+`document_type`s) — in `P.FOR_COUNTS_API_RESEARCH`, the headline: the UK Biobank side
+counts only peer-reviewed research (D61), so the background must too. Its UK Biobank arm is
+the same live records filtered to that definition (no second fetch); only the main pass
+writes citations back into the corpus. The research pass costs about 4 h (its own cut-offs).
+
 USAGE
 -----
     python src/data_creation/07_field_thresholds/field_thresholds.py --fresh
+    python src/data_creation/07_field_thresholds/field_thresholds.py --backgrounds research
+                                    # the research background only, from cached records
     python src/data_creation/07_field_thresholds/field_thresholds.py --skip-api   # write-back
                                                         # from the cached records only
 """
@@ -71,15 +81,60 @@ def write_ids(corpus: Path, out: Path) -> Path:
     return path
 
 
-def run_api(ids: Path, out: Path, category: str, min_ukbb: int, fresh: bool) -> None:
+def run_api(ids: Path, out: Path, category: str, min_ukbb: int, fresh: bool,
+            background: str = "all") -> None:
     """Mode `all`: whole -> ukbb -> percentiles -> ukbb -> background, in that order."""
     cmd = [sys.executable, str(API_MODULE), "all", "--category", category,
-           "--ids", str(ids), "--out", str(out), "--min-ukbb", str(min_ukbb)]
+           "--ids", str(ids), "--out", str(out), "--min-ukbb", str(min_ukbb),
+           "--background", background]
     if fresh:
-        cmd += ["--refresh", "--remeasure"]
+        # the research pass re-uses the main pass's fresh records; it only re-measures
+        cmd += ["--remeasure"] if background != "all" else ["--refresh", "--remeasure"]
     print("running:", " ".join(P.raw_path(Path(c)) if "/" in c else c for c in cmd[1:]),
           flush=True)
     subprocess.run(cmd, cwd=P.ROOT, check=True)
+
+
+def is_research(record_type, document_type) -> bool:
+    """The `research` background's definition, for one UK Biobank record."""
+    from utils.data_analysis_03_academic_impact_dimensions_api import RESEARCH_DOCUMENT_TYPES
+    return record_type == "article" and document_type in RESEARCH_DOCUMENT_TYPES
+
+
+def prepare_research(corpus_path: Path, main_out: Path, out: Path) -> Path:
+    """The research pass's UK Biobank arm: the main pass's live records, kept when the
+    live type is article and the document type (live, else the corpus's) is research,
+    review or letter. Writes ukbb_ids.txt and api_ukbb_records.json into `out`, so the
+    module's `ukbb` step re-uses them and fetches nothing."""
+    from utils.data_analysis_03_academic_impact_dimensions_api import BACKGROUNDS
+
+    cache = main_out / RECORDS_JSON
+    if not cache.exists():
+        raise FileNotFoundError(f"no {P.raw_path(cache)}: run the main pass first")
+    records = json.loads(cache.read_text())
+    doc = pd.read_parquet(corpus_path, columns=["id", "document_type"]).set_index("id")["document_type"]
+    # ukbb_ids.txt lists CORPUS ids (what stage 12's units are made of); a record the live
+    # index re-identified maps back through the main pass's id_remap.csv, copied alongside.
+    out.mkdir(parents=True, exist_ok=True)
+    to_corpus = {}
+    if (main_out / "id_remap.csv").is_file():
+        remap = pd.read_csv(main_out / "id_remap.csv", dtype=str)
+        remap.to_csv(out / "id_remap.csv", index=False)
+        to_corpus = dict(zip(remap["live_id"], remap["corpus_id"]))
+    corpus_id = lambda r: to_corpus.get(str(r.get("id")), str(r.get("id")))  # noqa: E731
+    kept = [r for r in records
+            if is_research(r.get("type"), r.get("document_type") or doc.get(corpus_id(r)))]
+    (out / RECORDS_JSON).write_text(json.dumps(kept))
+    ids = out / "ukbb_ids.txt"
+    ids.write_text("\n".join(corpus_id(r) for r in kept) + "\n", encoding="utf-8")
+    (out / "background.json").write_text(json.dumps({
+        "background": "research", "filter": BACKGROUNDS["research"],
+        "ukbb_records": len(kept), "ukbb_records_dropped": len(records) - len(kept),
+        "records_from": P.raw_path(cache),
+        "written_utc": datetime.now(timezone.utc).isoformat()}, indent=2) + "\n")
+    print(f"research background: {len(kept):,} of {len(records):,} UK Biobank records kept "
+          f"-> {P.raw_path(out)}")
+    return ids
 
 
 def _clean_pid(value) -> str:
@@ -143,6 +198,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     parser.add_argument("--corpus", type=Path, default=P.SHOWCASE_PLUS)
     parser.add_argument("--out", type=Path, default=P.FOR_COUNTS_API)
+    parser.add_argument("--research-out", type=Path, default=P.FOR_COUNTS_API_RESEARCH)
+    parser.add_argument("--backgrounds", default="all,research",
+                        help="comma list: all (every record; writes citations back) and/or "
+                             "research (A4's headline background)")
     parser.add_argument("--category", default="for")
     parser.add_argument("--min-ukbb", type=int, default=10,
                         help="must match API_MIN_UKBB in 03_academic_impact.ipynb")
@@ -155,10 +214,22 @@ def main(argv=None) -> int:
                         help="leave the corpus's citation columns unchanged")
     args = parser.parse_args(argv)
     install_keyed_api_guard()
+    backgrounds = [b.strip() for b in args.backgrounds.split(",") if b.strip()]
+    unknown = set(backgrounds) - {"all", "research"}
+    if unknown or not backgrounds:
+        parser.error(f"--backgrounds: unknown {sorted(unknown)}")
 
-    ids = write_ids(args.corpus, args.out)
-    if not args.skip_api:
-        run_api(ids, args.out, args.category, args.min_ukbb, args.fresh)
+    if "all" in backgrounds:
+        ids = write_ids(args.corpus, args.out)
+        if not args.skip_api:
+            run_api(ids, args.out, args.category, args.min_ukbb, args.fresh)
+    if "research" in backgrounds and not args.skip_api:
+        research_ids = prepare_research(args.corpus, args.out, args.research_out)
+        run_api(research_ids, args.research_out, args.category, args.min_ukbb, args.fresh,
+                background="research")
+    if "all" not in backgrounds:
+        print("main background not run: corpus citation columns left unchanged")
+        return 0
 
     cache = args.out / RECORDS_JSON
     if not cache.exists():

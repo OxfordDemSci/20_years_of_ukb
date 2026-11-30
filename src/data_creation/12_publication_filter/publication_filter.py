@@ -54,6 +54,9 @@ def main(argv=None) -> int:
     parser.add_argument("--corpus", type=Path, default=P.SHOWCASE_PLUS)
     parser.add_argument("--build-dir", type=Path, default=P.CORPUS_BUILD)
     parser.add_argument("--counts-dir", type=Path, default=P.FOR_COUNTS_API)
+    parser.add_argument("--research-counts-dir", type=Path, default=P.FOR_COUNTS_API_RESEARCH,
+                        help="stage 07's research background (A4); its per-unit arm is "
+                             "written too when the directory holds records")
     parser.add_argument("--retraction-watch", type=Path, default=P.RETRACTION_WATCH)
     parser.add_argument("--overrides", type=Path, default=P.PUBLICATION_OVERRIDES,
                         help="reviewed record classes (id, record_class, reason); optional")
@@ -137,6 +140,14 @@ def main(argv=None) -> int:
     unit_ids = F.units(corpus, pub)
     union = dict(zip(corpus["id"], corpus["work__times_cited_union"])) if "work__times_cited_union" in corpus else {}
     status["counts"] = F.unit_counts(unit_ids, union, args.counts_dir)
+    research_ids = args.research_counts_dir / "ukbb_ids.txt"
+    if (args.research_counts_dir / "api_ukbb_records.json").is_file() and research_ids.is_file():
+        keep = set(research_ids.read_text().split())
+        research_units = {u: [i for i in ids if i in keep] for u, ids in unit_ids.items()}
+        print(f"research background ({P.raw_path(args.research_counts_dir)}): papers "
+              f"{len(research_units['papers']):,} of {len(unit_ids['papers']):,}")
+        status["research_counts"] = F.unit_counts(research_units, union, args.research_counts_dir)
+        status["research_units"] = {u: len(ids) for u, ids in research_units.items()}
     status["units"] = {u: len(ids) for u, ids in unit_ids.items()}
     (args.build_dir / CHECKS).write_text(json.dumps(status, indent=2) + "\n")
     print(f"wrote {len(F.PUB_COLUMNS)} pub__ columns -> {P.raw_path(args.corpus)} "

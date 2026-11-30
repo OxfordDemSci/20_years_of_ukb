@@ -91,6 +91,58 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(all(v is None or len(v) == 64 for v in inputs.values()))
 
 
+class ResearchBackgroundTests(unittest.TestCase):
+    """A4: stage 07's research background filters both arms the same way."""
+
+    def test_the_filter_reaches_every_whole_database_query(self):
+        from types import SimpleNamespace
+        from utils import data_analysis_03_academic_impact_dimensions_api as API
+        self.assertEqual(API.background_filter(SimpleNamespace(background="all")), "")
+        research = API.background_filter(SimpleNamespace(background="research"))
+        self.assertIn('type="article"', research)
+        for t in ("RESEARCH_ARTICLE", "REVIEW_ARTICLE", "LETTER_TO_EDITOR"):
+            self.assertIn(t, research)
+        self.assertNotIn("CONFERENCE_ABSTRACT", research)
+
+        class FakeApi:
+            def __init__(self): self.dsl = []
+            def query(self, dsl): self.dsl.append(dsl); return {}
+        api = FakeApi()
+        API.facet_counts(api, "category_for_2020", 2020, ["citations_avg"], research)
+        self.assertIn(f"where year=2020 and {research} return", api.dsl[0])
+        self.assertIn("document_type", API.RECORD_FIELDS)
+
+    def test_the_uk_biobank_arm_keeps_research_articles_reviews_and_letters(self):
+        stage = _load("07_field_thresholds/field_thresholds.py", "field_thresholds")
+        self.assertTrue(stage.is_research("article", "LETTER_TO_EDITOR"))
+        self.assertFalse(stage.is_research("article", "CONFERENCE_ABSTRACT"))
+        self.assertFalse(stage.is_research("proceeding", "RESEARCH_ARTICLE"))
+        self.assertFalse(stage.is_research("article", None))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            main, out = tmp / "main", tmp / "research"
+            main.mkdir()
+            (main / stage.RECORDS_JSON).write_text(json.dumps([
+                {"id": "pub.1", "type": "article", "document_type": "RESEARCH_ARTICLE"},
+                {"id": "pub.2", "type": "article"},                       # type from the corpus
+                {"id": "pub.3", "type": "article", "document_type": "CONFERENCE_ABSTRACT"},
+                {"id": "pub.4", "type": "preprint"},
+                {"id": "pub.9", "type": "article"},                       # re-identified record
+            ]))
+            pd.DataFrame({"corpus_id": ["pub.5"], "live_id": ["pub.9"], "route": ["doi"]}).to_csv(
+                main / "id_remap.csv", index=False)
+            corpus = tmp / "c.parquet"
+            pd.DataFrame({"id": ["pub.1", "pub.2", "pub.3", "pub.4", "pub.5"],
+                          "document_type": ["RESEARCH_ARTICLE", "LETTER_TO_EDITOR", None, None,
+                                            "REVIEW_ARTICLE"]}).to_parquet(corpus, index=False)
+            ids = stage.prepare_research(corpus, main, out)
+            self.assertEqual(ids.read_text().split(), ["pub.1", "pub.2", "pub.5"])
+            kept = [r["id"] for r in json.loads((out / stage.RECORDS_JSON).read_text())]
+            self.assertEqual(kept, ["pub.1", "pub.2", "pub.9"])
+            self.assertEqual(json.loads((out / "background.json").read_text())["ukbb_records_dropped"], 2)
+            self.assertTrue((out / "id_remap.csv").is_file())
+
+
 class CredentialTests(unittest.TestCase):
     def test_only_selected_stages_need_keys(self):
         stages = runner.select_stages(only=["06"])

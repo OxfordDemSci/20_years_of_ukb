@@ -97,6 +97,10 @@ FOR_COUNTS = ACADEMIC_IMPACT / "for_counts_out"
 # per-field decile and median); what it cannot give is a fractional count on the
 # background side, or a per-paper FCR there — a facet returns totals, not per-paper rows.
 FOR_COUNTS_API = ACADEMIC_IMPACT / "for_counts_api"
+#: The same tables against the `research` background (A4): journal research articles,
+#: reviews and letters on both sides. The headline; FOR_COUNTS_API is the sensitivity.
+#: Point 03/05 at it with UKB_FOR_COUNTS_DIR (resolve_counts_dir).
+FOR_COUNTS_API_RESEARCH = ACADEMIC_IMPACT / "for_counts_api_research"
 
 # Analysis 02: training caches live here; current results use output/bertopic/.
 # TOPIC_ASSIGNMENTS remains a recognised location for existing topic-result CSVs.
@@ -239,6 +243,7 @@ DATA_CREATION_OUTPUTS = (
     POLICY_CSV,
     ALTMETRIC_DIR,
     FOR_COUNTS_API,
+    FOR_COUNTS_API_RESEARCH,
     COLLAB_FLAGGED,
     COLLAB_CACHE,
 )

@@ -119,12 +119,35 @@ DEFAULT_CONFIG = Path("config/dsl.ini")
 
 CATEGORY_FIELDS = {"for": "category_for_2020", "rcdc": "category_rcdc"}
 
+#: The background a run measures (`--background`), as a DSL filter added to every
+#: whole-database query (field facets, year totals, cell sizes, cut-off probes).
+#: `research` (A4, authors 2026-11-30) keeps what the UK Biobank side counts as a paper:
+#: journal research articles, reviews and letters. `type="article"` alone would keep the
+#: journal-published conference abstracts (15% of Epidemiology's 2020 articles).
+#: Stage 07 applies the same definition to the UK Biobank records of that run.
+RESEARCH_DOCUMENT_TYPES = ("RESEARCH_ARTICLE", "REVIEW_ARTICLE", "LETTER_TO_EDITOR")
+BACKGROUNDS = {
+    "all": "",
+    "research": 'type="article" and document_type in ['
+                + ",".join(f'"{t}"' for t in RESEARCH_DOCUMENT_TYPES) + "]",
+}
+
+
+def background_filter(args) -> str:
+    """The run's background filter ("" for every record)."""
+    return BACKGROUNDS[getattr(args, "background", "all") or "all"]
+
+
+def _and(extra: str) -> str:
+    """` and <extra>` to append to a `where` clause, or ""."""
+    return f" and {extra}" if extra else ""
+
 # What one publication record carries. Both classification systems are pulled in the
 # same fetch, so a single pass over the UK Biobank ids serves both notebooks. The four
 # citation fields are also what the data-creation runner writes back into the corpus
 # (07_field_thresholds), so the corpus's citation columns and these counts share one
 # index date; `relative_citation_ratio` is carried for that write-back only.
-RECORD_FIELDS = ("id", "year", "type", "times_cited", "field_citation_ratio",
+RECORD_FIELDS = ("id", "year", "type", "document_type", "times_cited", "field_citation_ratio",
                  "recent_citations", "relative_citation_ratio",
                  "category_for_2020", "category_rcdc")
 
@@ -601,6 +624,9 @@ def cmd_counts(args: argparse.Namespace) -> None:
     import numpy as np
     import pandas as pd
 
+    if background_filter(args):
+        sys.exit("counts (the VM pathway) has no filtered background; use `all --background`")
+
     years = list(range(args.year_min, args.year_max + 1))
     field = CATEGORY_FIELDS[args.category]
     aggregate = [a.strip() for a in args.aggregate.split(",") if a.strip()]
@@ -627,9 +653,12 @@ def cmd_counts(args: argparse.Namespace) -> None:
     print(f"whole-database publications {years[0]}-{years[-1]}: "
           f"{sum(totals.values()):,}")
 
+    extra = background_filter(args)
+    if extra:
+        print(f"background: {args.background} ({extra})")
     per_year = {}
     for i, y in enumerate(years, 1):
-        per_year[y] = facet_counts(api, field, y, aggregate)
+        per_year[y] = facet_counts(api, field, y, aggregate, extra)
         print(f"  {y}: {len(per_year[y]):,} categories, "
               f"{sum(int(r['count']) for r in per_year[y]):,} paper-category pairs "
               f"({i}/{len(years)})", flush=True)
@@ -710,6 +739,9 @@ def cmd_counts(args: argparse.Namespace) -> None:
 # VM pathway's measured n_top10f instead.
 def cmd_calibrate(args: argparse.Namespace) -> None:
     import pandas as pd
+
+    if background_filter(args):
+        sys.exit("calibrate is legacy and measures every record; use --background all")
 
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     api = Dimensions(load_config(Path(args.config), args.instance), sleep=args.sleep)
@@ -896,9 +928,11 @@ def cmd_percentiles(args: argparse.Namespace) -> None:
     field = CATEGORY_FIELDS[args.category]
     api = Dimensions(load_config(Path(args.config), args.instance), sleep=args.sleep)
 
+    bg_where = _and(background_filter(args))
+
     def total(year, fid, extra=""):
         r = api.query(f"search publications where year={year} and "
-                      f'{field}.id="{fid}"{extra} return publications limit 1')
+                      f'{field}.id="{fid}"{bg_where}{extra} return publications limit 1')
         return int(r.get("_stats", {}).get("total_count", 0))
 
     def cell_stats(year, fid):
@@ -908,7 +942,7 @@ def cmd_percentiles(args: argparse.Namespace) -> None:
         asking for the size separately would pay twice for the same filter.
         """
         r = api.query(f"search publications where year={year} and "
-                      f'{field}.id="{fid}" return year aggregate citations_avg limit 5')
+                      f'{field}.id="{fid}"{bg_where} return year aggregate citations_avg limit 5')
         row = next((x for x in r.get("year", []) if int(x["id"]) == year), None)
         n = int(r.get("_stats", {}).get("total_count", 0) or 0)
         if not n and row:
@@ -1106,7 +1140,7 @@ def cmd_whole(args: argparse.Namespace) -> None:
 
     # Year totals, aggregated on the year facet so a paper in three fields is counted
     # once — a sum over the field facet would count it three times.
-    tot = api.query(f"search publications where year>={years[0]} and year<={years[-1]} "
+    tot = api.query(f"search publications where year>={years[0]} and year<={years[-1]}{_and(extra)} "
                     f"return year aggregate citations_total limit 1000").get("year", [])
     ytot = pd.DataFrame([{"year": int(r["id"]), "n_papers": int(r["count"]),
                           "n_cit_total": float(r.get("citations_total") or 0)}
@@ -1477,6 +1511,11 @@ def main() -> None:
                         help="the id/code/name list for the classification")
         sp.add_argument("--sleep", type=float, default=DEFAULT_SLEEP,
                         help="seconds between queries (the API allows 30/minute)")
+        sp.add_argument("--background", choices=sorted(BACKGROUNDS), default="all",
+                        help="whole-database records to compare with: all (every record) "
+                             "or research (journal research articles, reviews, letters; "
+                             "A4). The UK Biobank side must be filtered the same way — "
+                             "stage 07 does that")
 
     sp = sub.add_parser("check", help="authenticate and probe what the account can do")
     common(sp)
