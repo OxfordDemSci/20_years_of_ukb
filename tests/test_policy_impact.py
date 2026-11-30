@@ -242,17 +242,44 @@ def test_policy_region_rules():
     assert PI.policy_region(None, None) == "Rest of world"
 
 
-def test_usage_category_precedence():
-    f = PI.usage_category
-    assert f(["evidence_review", "recommendation_decision"], "main", False) == "Feeds a recommendation"
-    assert f(["background_burden"], "sole", True) == "Feeds a recommendation"
-    assert f(["reference_list_only"], "not_determinable", False) == "Reference list only"
-    assert f(["not_determinable"], "not_determinable", False) == "Not determinable"
-    assert f([], "main", False) == "Not determinable"
-    assert f(["evidence_review"], "method_data_source", False) == "Method or data source"
-    assert f(["evidence_review", "background_burden"], "one_of_many", False) == "Evidence review"
-    assert f(["consultation"], "considered_excluded", False) == "Background or other mention"
-    assert set(PI.INSTRUMENT_GROUPS.values()) == set(PI.INSTRUMENT_ORDER)
+def test_primary_section_precedence():
+    f = PI.primary_section
+    assert f(["evidence_review", "recommendation"]) == "Recommendation"
+    assert f(["background", "evidence_review"]) == "Evidence review"
+    assert f(["annex_table"]) == "Annex or table"
+    assert f([]) is None and f(None) is None
+    assert PI.FINAL_ORDER[-2:] == ["Reference list only", "Not determinable"]
+
+
+def _usage():
+    import pandas as pd
+    coded = pd.DataFrame({
+        "policy_id": ["policy.1", "policy.1", "policy.2", "policy.3"],
+        "paper_id": ["a", "b", "c", "d"],
+        "use": ["in_text", "in_text", "reference_list_only", "not_determinable"],
+        "sections": [["evidence_review", "recommendation"], ["background"], [], []],
+        "purpose": ["finding", "method_data", "none", "none"],
+        "feeds_decision": [True, False, False, False]})
+    docs = pd.DataFrame({"id": ["policy.1", "policy.2", "policy.3"],
+                         "country": ["United Kingdom", "United States", "Switzerland"],
+                         "tier": ["national_government", "national_government", "intergovernmental"],
+                         "genre": ["guideline", "report", "working_paper"]})
+    return PI.usage_links(coded, docs)
+
+
+def test_usage_links_one_field_per_column():
+    u = _usage().set_index("paper_id")
+    assert list(u["section"].fillna("-")) == ["Recommendation", "Background", "-", "-"]
+    assert list(u["final"]) == ["Recommendation", "Background", "Reference list only", "Not determinable"]
+    assert list(u["genre_label"]) == ["Guideline", "Guideline", "Report", "Working paper"]
+    assert list(u["policy_genre"]) == [True, True, True, False]
+    assert u.loc["b", "purpose_label"] == "Method or data" and u["purpose_label"].isna().sum() == 2
+    summ = PI.usage_summary(u).set_index(["question", "answer"])
+    assert summ.loc[("Used in the text?", "Used in the text"), "links"] == 2
+    assert summ.loc[("Sections (all coded)", "Evidence review"), "links"] == 1
+    assert summ.loc[("Main section (one per link)", "Evidence review"), "links"] == 0
+    assert summ.loc[("What for?", "Finding"), "of"] == 2
+    assert summ.loc[("Feeds a decision?", "Yes"), "links"] == 1
 
 
 def test_covid_pickup_counts():
@@ -268,18 +295,26 @@ def test_usage_figure_draws(tmp_path, monkeypatch):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    import pandas as pd
-    rows = [("policy.1", "United Kingdom", "Rule or guideline", "Feeds a recommendation"),
-            ("policy.1", "United Kingdom", "Rule or guideline", "Evidence review"),
-            ("policy.2", "United States", "Research hosted as policy", "Reference list only"),
-            ("policy.3", "International organisation", "Evidence synthesis", "Evidence review")]
-    usage = pd.DataFrame(rows, columns=["policy_id", "region", "document_type", "usage"])
+    u = _usage()
+    stages = ["region", "genre_label", "use_label", "section", "purpose_label"]
+    orders = [PI.REGION_ORDER, PI.GENRE_ORDER, PI.USE_ORDER, PI.SECTION_ORDER, PI.PURPOSE_ORDER]
     fig, ax = plt.subplots()
-    PI.alluvial(ax, usage, ["region", "document_type", "usage"],
-                [PI.REGION_ORDER, PI.INSTRUMENT_ORDER, PI.USAGE_ORDER],
-                [PI.region_colors(), {}, PI.usage_colors()], ["a", "b", "c"])
-    assert len(ax.patches) == 9 + 3 + 4      # 3 nodes per stage + 3 bands, then 4 bands
-    tab = PI.usage_table(usage, "region")
+    PI.alluvial(ax, u, stages, orders, [PI.region_colors(), {}, {}, {}, {}], list("abcde"))
+    # nodes 3 + 3 + 3 + 2 + 2; bands 3 (region→genre) + 3 + 2 + 2 (only links used in the
+    # text go on past the third column)
+    assert len(ax.patches) == 13 + 10
+    fig, ax = plt.subplots()
+    PI.alluvial(ax, u, stages[:4], orders[:4], [PI.region_colors(), {}, PI.use_colors(), PI.section_colors()],
+                list("abcd"), bands="destination")
+    assert len(ax.patches) == 11 + 8
+    from utils.shared_style import load_style
+    style = {**load_style("04_non_academic_policy_impact", activate=False), "save": False}
+    PI.figure_usage_sankey(u, style=style)
+    tab = PI.usage_table(u, "region")
+    assert list(tab["region"]) == ["United Kingdom", "United States", "International organisation"]
     assert list(tab["links"]) == [2, 1, 1]
-    PI.marimekko(ax, tab, "region", PI.usage_colors())
+    PI.marimekko(ax, tab, "region", PI.final_colors())
+    labels = ax.get_legend_handles_labels()[1]
+    assert labels == ["Recommendation", "Background", "Reference list only", "Not determinable"]
+    assert set(PI.final_colors()) == set(PI.FINAL_ORDER)
     plt.close("all")

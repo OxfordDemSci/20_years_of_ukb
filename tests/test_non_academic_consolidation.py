@@ -39,6 +39,20 @@ EXPECTED_REWRITTEN_CELL_IDS = {
 }
 
 
+# The unit of analysis (D60): corpus reads go through `apply_unit`, artefact paper ids
+# through `to_works`, and Part IV keeps each work's canonical record.
+EXPECTED_REWRITTEN_CELL_IDS.update({
+    "11045da8",                                 # imports analysis_unit, to_works, unit_ids
+    "4312ab83",                                 # trial publication_ids -> works
+    "8365c642",                                 # trial geography papers in the unit
+    "ddd4200d",                                 # trial corpus in the unit
+    "adc70603",                                 # whole-corpus read in the unit
+    "416f9969",                                 # patent publication_ids -> works; papers in the unit
+    "fb7eb8b5-5f5f-4480-999c-223252b2c797",     # Altmetric papers in the unit
+    "aefbef51",                                 # collaboration rows: the unit's papers
+})
+
+
 # Shared figure display now posts relative paths and suggested captions.
 EXPECTED_REWRITTEN_CELL_IDS.update({
     "d2316963",  # square attention panels with blue/red identities and major-only grids

@@ -63,7 +63,8 @@ from utils import shared_rcdc as RCDC
 from utils.shared_analysis_window import ANALYSIS_START_YEAR, ANALYSIS_END_YEAR, filter_analysis_window
 from utils.data_analysis_04_non_academic_sources import filter_endpoint_links
 from utils import shared_patent_utils as U
-from utils.shared_showcase import endpoint_records
+from utils.shared_showcase import (analysis_unit, apply_unit, endpoint_records, unit_columns,
+                                   unit_ids, work_id_map)
 
 # =============================================================================
 # The analysis window
@@ -365,8 +366,27 @@ LINKED_ID_COLUMNS = {
 }
 
 
-def load_corpus() -> pd.DataFrame:
-    """id / year / doi / times_cited / altmetric, plus the endpoint linkage if present.
+def _work_of(unit=None) -> dict | None:
+    """record id -> work id when the unit counts works; None when it counts records."""
+    return None if analysis_unit(unit) == "records" else work_id_map()
+
+
+def to_works(frame: pd.DataFrame, col: str = "publication_ids", unit=None) -> pd.DataFrame:
+    """Translate an artefact table's cited-paper ids into work ids (each work once), so a
+    patent, trial or policy document citing only a preprint counts for that preprint's
+    work. Under the records unit the table is returned as it is."""
+    work_of = _work_of(unit)
+    if work_of is None or col not in frame:
+        return frame
+    frame = frame.copy()
+    frame[col] = frame[col].apply(lambda cell: list(dict.fromkeys(work_of.get(p, p) for p in _lst(cell))))
+    return frame
+
+
+def load_corpus(unit=None) -> pd.DataFrame:
+    """id / year / doi / times_cited / altmetric, plus the endpoint linkage if present,
+    in the unit of analysis (papers unless set otherwise: one row per work that has a
+    published version, carrying the union of every version's links).
 
     The linkage columns only exist in the wide export (317 columns); the narrow one has
     72 and none of them. They are requested opportunistically rather than unconditionally
@@ -379,7 +399,9 @@ def load_corpus() -> pd.DataFrame:
     wanted = ["id", "year", "doi", "times_cited", "altmetric"]
     wanted += ["date"] if "date" in available else []
     wanted += [c for c in LINKED_ID_COLUMNS.values() if c in available]
-    corpus = filter_analysis_window(pd.read_parquet(P.SHOWCASE_PLUS, columns=wanted))
+    unit = analysis_unit(unit)
+    corpus = apply_unit(pd.read_parquet(P.SHOWCASE_PLUS, columns=unit_columns(wanted, unit)), unit)
+    corpus = filter_analysis_window(corpus)
     corpus = filter_endpoint_links(corpus)
     corpus["year"] = pd.to_numeric(corpus["year"], errors="coerce")
     corpus["doi_clean"] = corpus["doi"].astype("string").str.strip().str.lower()
@@ -452,7 +474,7 @@ def load_patents() -> pd.DataFrame:
     pat.attrs["n_outside_window"] = n_linked - len(pat)
     for column in ("publication_year", "priority_year", "granted_year"):
         pat[column] = pd.to_numeric(pat[column], errors="coerce")
-    return pat
+    return to_works(pat)
 
 
 def load_trials() -> pd.DataFrame:
@@ -470,7 +492,7 @@ def load_trials() -> pd.DataFrame:
                                 year_col="start_year", date_col="start_date")
     ct["start_year"] = pd.to_datetime(ct["start_date"], errors="coerce").dt.year
     ct["study_type"] = ct["study_type"].fillna("Unknown")
-    return ct
+    return to_works(ct)
 
 
 def load_policy() -> pd.DataFrame:
@@ -488,7 +510,7 @@ def load_policy() -> pd.DataFrame:
     pol["publisher_name"] = pol["publisher_org"].apply(_dct).apply(
         lambda d: d.get("name") or "Unknown"
     )
-    return pol
+    return to_works(pol)
 
 
 def load_altmetric(corpus: pd.DataFrame) -> pd.DataFrame:
@@ -520,7 +542,12 @@ def load_altmetric(corpus: pd.DataFrame) -> pd.DataFrame:
         # The multi-round export carries the corpus id of every row it matched, by DOI,
         # PMID or arXiv. Join on it: a DOI-less match joins, and two corpus ids sharing
         # a DOI each keep their own row. One row per id — a paper matched to two
-        # Altmetric records (preprint and article, say) keeps the higher score.
+        # Altmetric records (preprint and article, say) keeps the higher score. Under a
+        # works unit the id is first mapped to its work, so the same rule keeps one
+        # Altmetric row per WORK: the version with the highest score.
+        work_of = _work_of()
+        if work_of is not None:
+            alt["id"] = alt["id"].map(lambda i: work_of.get(i, i) if isinstance(i, str) else i)
         alt = (alt.dropna(subset=["id"])
                .sort_values("Altmetric Attention Score", ascending=False)
                .drop_duplicates(subset="id", keep="first")
@@ -568,6 +595,9 @@ def load_collaboration() -> pd.DataFrame:
     available = pd.read_csv(P.COLLAB_FLAGGED, nrows=0).columns
     cols += ["date"] if "date" in available else []
     collab = filter_analysis_window(pd.read_csv(P.COLLAB_FLAGGED, usecols=cols))
+    counted = unit_ids()
+    if counted is not None:            # a work takes its canonical record's collaborators
+        collab = collab[collab["id"].isin(counted)]
     collab["year"] = pd.to_numeric(collab["year"], errors="coerce")
     collab = h.add_non_academic_sector_taxonomy(collab)
     return collab

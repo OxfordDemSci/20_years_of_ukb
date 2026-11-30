@@ -1,4 +1,16 @@
 #!/usr/bin/env python3
+"""Upstream 03 — the Dimensions API full-text search for UK Biobank name variants.
+
+Its de-duplicated hits (id, title, abstract, year; abstract required) are what the three
+models of 04_llm_tagging label; 04's `three_model_combined_labels.csv` is `P.LLM_LABELS`,
+which data-creation stage 10 unions with the showcase list. The former stage 2 (keep only
+hits found in the BMRC corpus copy) is retired: it could only drop hits, never add one.
+
+The key is read from the environment (DIMENSIONS_API_KEY, or the repository secret's name
+DIMENSION_KEY), never from this file. The years are those the 2026-11 labels cover.
+
+    DIMENSIONS_API_KEY=... UKB_SEARCH_OUTPUT_DIR=<dir> python BMRC_stage1_string_match_API.py
+"""
 from __future__ import annotations
 
 import io
@@ -10,9 +22,7 @@ from contextlib import redirect_stdout, redirect_stderr
 import dimcli
 import pandas as pd
 
-API_KEY = "YOUR KEY HERE / SET AS ENVIRONMENT VARIABLE"
-
-OUTPUT_DIR = "/well/mills/projects/scientometric/data_copy_script"
+OUTPUT_DIR = os.environ.get("UKB_SEARCH_OUTPUT_DIR", "/well/mills/projects/scientometric/data_copy_script")
 CACHE_DIR = f"{OUTPUT_DIR}/ukb_term_year_cache_no_acronym"
 
 API_RAW_CSV = f"{OUTPUT_DIR}/matched_ukb_full_api_raw_1.csv"
@@ -22,8 +32,9 @@ LIMIT = 1000
 SLEEP_SECONDS = 0.25
 MAX_RETRIES = 8
 
-START_YEAR = 1995
-END_YEAR = 2026
+# The analysis window (shared_analysis_window): the 2026-11 labels were cut to it.
+START_YEAR = 2013
+END_YEAR = 2025
 
 SEARCH_TERMS = [
     '"UK Biobank"',
@@ -164,7 +175,10 @@ def main():
     p(f"Cache dir: {CACHE_DIR}")
     p("=" * 100)
 
-    dsl = dimensions_login(API_KEY)
+    api_key = os.environ.get("DIMENSIONS_API_KEY") or os.environ.get("DIMENSION_KEY")
+    if not api_key:
+        raise SystemExit("set DIMENSIONS_API_KEY (or DIMENSION_KEY) in the environment")
+    dsl = dimensions_login(api_key)
     p("[API] Logged into Dimensions.")
 
     all_parts = []

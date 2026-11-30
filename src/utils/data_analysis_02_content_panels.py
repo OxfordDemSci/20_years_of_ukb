@@ -23,7 +23,7 @@ import pandas as pd
 from utils import shared_for as F
 from utils import shared_paths as P
 from utils import shared_rcdc as RCDC
-from utils.shared_showcase import item_names, load_showcase
+from utils.shared_showcase import analysis_unit, item_names, load_showcase
 from utils.shared_analysis_window import ANALYSIS_START_YEAR, ANALYSIS_END_YEAR, filter_analysis_window
 from utils.data_analysis_02_content_window import require_topic_window_provenance
 
@@ -231,10 +231,11 @@ TOPIC_MISSING_NOTE = (
 )
 
 
-def load_corpus() -> pd.DataFrame:
-    """The dated analysis corpus, with numeric years and parsed category records."""
+def load_corpus(unit=None) -> pd.DataFrame:
+    """The dated analysis corpus in the unit of analysis (papers unless set otherwise),
+    with numeric years and parsed category records."""
     df = load_showcase(columns=CORPUS_COLUMNS,
-                       parse=["category_for_2020", "category_rcdc"])
+                       parse=["category_for_2020", "category_rcdc"], unit=analysis_unit(unit))
     df = filter_analysis_window(df)
     df["year"] = pd.to_numeric(df["year"], errors="coerce").astype("Int64")
     return df

@@ -1183,12 +1183,22 @@ def cmd_ukbb(args: argparse.Namespace) -> None:
             print(f"  !! {missing:,} id(s) the live index did not return — retracted, "
                   f"merged or re-identified since the id list was made")
 
-    expected = load_expected(out, args.category)
+    counts, totals = ukbb_counts(records, out, codes, args.category, args.year_min, args.year_max)
+    _write(counts, out / f"counts.{args.category}.ukbb.parquet", "cells")
+    _write(totals, out / f"totals.{args.category}.ukbb.parquet", "year rows")
+
+
+def ukbb_counts(records, out: Path, codes, category: str, year_min: int, year_max: int):
+    """The UK Biobank arm's counts and totals from per-paper records, scored against the
+    cut-offs already measured in `out`. `cmd_ukbb` runs it on every corpus record; the
+    version-linking stage (11) runs it on the canonical records only, to give the arm at
+    each unit of analysis without a second pull (`counts_<unit>.<category>.ukbb.parquet`)."""
+    expected = load_expected(out, category)
     calibration = load_calibration(out)
-    field_thresholds = load_field_thresholds(out, args.category)
+    field_thresholds = load_field_thresholds(out, category)
     if field_thresholds:
         print(f"  top-decile MEASURED in {len(field_thresholds)} (year, field) cells")
-    field_medians = load_field_medians(out, args.category)
+    field_medians = load_field_medians(out, category)
     if field_medians:
         _measured = any(v[1] == v[1] for v in field_medians.values()
                         if isinstance(v, tuple))
@@ -1203,11 +1213,8 @@ def cmd_ukbb(args: argparse.Namespace) -> None:
         print("  no measured cut-offs and no calibration — run `deciles` (then `ukbb` "
               "again) for\n  the real per-field top decile. The legacy `calibrate` "
               "proxy is no longer read by the notebooks.")
-    counts, totals = records_to_counts(records, codes, args.category, "ukbb",
-                                       args.year_min, args.year_max, expected,
-                                       calibration, field_thresholds, field_medians)
-    _write(counts, out / f"counts.{args.category}.ukbb.parquet", "cells")
-    _write(totals, out / f"totals.{args.category}.ukbb.parquet", "year rows")
+    return records_to_counts(records, codes, category, "ukbb", year_min, year_max, expected,
+                             calibration, field_thresholds, field_medians)
 
 
 def cmd_background(args: argparse.Namespace) -> None:

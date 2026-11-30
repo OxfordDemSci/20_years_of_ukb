@@ -215,8 +215,21 @@ def require_author_impact_window(table_dir, year_min=ANALYSIS_START_YEAR,
             "Rerun 03_academic_impact.ipynb (Part II) with the original citation cache.")
 
 
+def unit_prefix(prefix: str, arm: str) -> str:
+    """UK Biobank's arm in the unit of analysis lives in `<prefix>_<unit>.*` — `_papers`
+    by default, `_preprints`, `_works` (and `_papers_unfiltered` / `_works_unfiltered` under
+    UKB_PUBLICATION_FILTER=off) — written by data-creation stage 12 from the canonical
+    records; the background (the whole database minus EVERY UK Biobank
+    record) and the records unit read `<prefix>.*`. The unit files carry their own prefix
+    so that no `<prefix>.*ukbb*` glob can ever pick them up beside the record level."""
+    from .shared_showcase import unit_base
+    base = unit_base()
+    return f"{prefix}_{base}" if arm == "ukbb" and base != "records" else prefix
+
+
 def arm_files(counts_dir, col_type: str, arm: str, prefix: str = "counts") -> List:
     """Partials for one arm: the first filename pattern that matches anything."""
+    prefix = unit_prefix(prefix, arm)
     patterns = [p.format(p=prefix) for p in CATEGORY_SPECS[col_type]["patterns"][arm]]
     for pattern in patterns:
         hits = sorted(counts_dir.glob(pattern))
@@ -225,7 +238,9 @@ def arm_files(counts_dir, col_type: str, arm: str, prefix: str = "counts") -> Li
     raise FileNotFoundError(
         f"Missing {col_type} {arm} {prefix} cache in {counts_dir} "
         f"(expected {', '.join(patterns)}). Restore the original counts cache or set "
-        "UKB_FOR_COUNTS_DIR to it; Showcase+ alone lacks the whole-database reference.")
+        "UKB_FOR_COUNTS_DIR to it; Showcase+ alone lacks the whole-database reference."
+        + (" The per-unit files are written by data-creation stage 11; set "
+           "UKB_ANALYSIS_UNIT=records to read the record-level arm." if prefix != "counts" else ""))
 
 
 def short(label: str, n: int = 42) -> str:
@@ -317,6 +332,42 @@ def load_side_table(counts_dir, col_type, arm, prefix, keys, year_min, year_max)
 #      only where UK Biobank has >= API_MIN_UKBB papers in it, so "not measured" and
 #      "measured, did not clear it" are different facts and a zero would merge them.
 #      mncs has no such hole: the facet's mean exists for every cell.
+def unit_records(counts_dir: Path, records: list) -> list:
+    """The cached per-paper records in the unit of analysis. Under papers (the default),
+    preprints or works: only that unit's canonical records (`ukbb_<unit>_ids.txt`, by
+    corpus id or the live id 07 remapped it to), each carrying its WORK's distinct citing
+    publications as `times_cited` where stage 11 pulled them (`work_times_cited.csv`) —
+    the citation headline of D60."""
+    from .shared_showcase import unit_base
+    base = unit_base()
+    if base == "records":
+        return records
+    ids_path = counts_dir / f"ukbb_{base}_ids.txt"
+    if not ids_path.is_file():
+        raise FileNotFoundError(
+            f"{ids_path} is missing: it is written by data-creation stage 12. Set "
+            "UKB_ANALYSIS_UNIT=records to read the record-level arm.")
+    canonical = {line.strip() for line in ids_path.read_text().splitlines() if line.strip()}
+    remap = {}
+    if (counts_dir / "id_remap.csv").is_file():
+        r = pd.read_csv(counts_dir / "id_remap.csv", dtype=str)
+        remap = dict(zip(r["live_id"], r["corpus_id"]))
+    union = {}
+    if (counts_dir / "work_times_cited.csv").is_file():
+        u = pd.read_csv(counts_dir / "work_times_cited.csv", dtype={"id": str})
+        union = dict(zip(u["id"], u["times_cited_union"]))
+    out = []
+    for rec in records:
+        corpus_id = remap.get(rec.get("id"), rec.get("id"))
+        if corpus_id not in canonical:
+            continue
+        value = union.get(corpus_id)
+        if value is not None and value == value:
+            rec = {**rec, "times_cited": int(value)}
+        out.append(rec)
+    return out
+
+
 def paper_impact(counts_dir, col_type: str = "for", *, level: str = "L4",
                  year_min: int, year_max: int, verbose: bool = True) -> pd.DataFrame:
     """One row per UK Biobank paper, carrying the 03 pathway's citation weights.
@@ -389,7 +440,7 @@ def paper_impact(counts_dir, col_type: str = "for", *, level: str = "L4",
         return float(np.mean(hits)) if hits else np.nan
 
     rows = []
-    records = json.loads(recs_path.read_text())
+    records = unit_records(counts_dir, json.loads(recs_path.read_text()))
     eligible_records = filter_analysis_window(pd.DataFrame(records)).index
     for index in eligible_records:
         rec = records[index]

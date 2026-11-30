@@ -470,7 +470,8 @@ class ParityWith05Test(unittest.TestCase):
     def test_gender_by_field(self):
         from utils import data_analysis_05_author_characteristics as A
 
-        _, papers = A.load_author_papers()
+        # The chain counts every record of the file; parity is about the counting code.
+        _, papers = A.load_author_papers(unit="records")
         auth, _, institutions, countries = A.build_authorship_tables(papers)
         expected = A.build_gender_tables(auth, countries, institutions)[2]
         expected = expected.set_index("for_l2")[["Female", "Male", "Unknown"]].astype(int)

@@ -9,7 +9,12 @@ trials' MeSH terms on a third — with three of the steps living as helpers in `
 that a notebook cell was expected to have run. This runner makes them one ordered job:
 
     A   archive    move every output in P.DATA_CREATION_OUTPUTS to data/archive/<snapshot>/
+    10  union      collect everything: the showcase matches (00) and the three-model search
+                   hits (04) unioned with their provenance (`source__*`), every record's full
+                   publication fields fetched, version links followed outward and inward —
+                   nothing dropped or merged; writes P.PUBLICATIONS_INPUT
     01  endpoints  the all-endpoints wide corpus (dimensions_endpoint_pipeline.py, unmodified)
+                   from stage 10's records, preprints included
                    + the trials/policy side CSVs regenerated from it
     09  fulltext   the policy documents' full texts (PDF/HTML + extracted text), keyless;
                    a cache KEPT across runs (P.POLICY_FULLTEXT is not archived): only new
@@ -17,14 +22,22 @@ that a notebook cell was expected to have run. This runner makes them one ordere
     05  altmetric  Altmetric Explorer, with PID fallback rounds, keyed on the corpus id
     06  mesh       ClinicalTrials.gov MeSH terms, written into the corpus's trials block
     07  citations  field citation thresholds + UK Biobank citation counts into the corpus
+    11  versions   link versions into works: `work__*` columns (identity, the union of every
+                   version's endpoint links, citation and Altmetric roll-ups), the review
+                   queue; every other column checked unchanged
+    12  publications  which works are publications (D61: no conference abstracts,
+                   retracted works or correction notices; Retraction Watch CSV on disk):
+                   `pub__*` columns — nothing dropped, applied at read time — and 03's
+                   UK Biobank arm per unit; every other column checked unchanged
     08  collab     Claude collaborator classification — paid, opt-in, always LAST
     R   report     changes.csv: every headline count, new against the archive
 
-Everything BEFORE the endpoint pipeline is upstream and is not run here: the showcase
-scraper (00), deduplication (02), candidate string matching (03) and GPU tagging (04) —
-the last three work on the BMRC copy of the whole database. Their product is the
-publication parquet this runner takes with `--publications`. Without it (development),
-the input is the archived corpus's own publication columns, i.e. the same 26,109 ids.
+Upstream and not run here: the showcase scraper (00, its id list is P.SHOWCASE_MATCH), the
+Dimensions API search (03, stage 1) and the three-model GPU tagging (04, its labels are
+P.LLM_LABELS). Stage 10 reads those two files. The BMRC route (02 deduplication, 03 stage 2)
+is retired: version linking happens in stage 11, after everything is collected, and never
+deletes a record. `--publications` still overrides stage 10's output as step 01's input;
+with neither (development), the input is the archived corpus's own publication columns.
 
 THE ARCHIVE IS WHAT MAKES THE COPY FRESH. Moving the old outputs away, caches included,
 means no stage can quietly resume from a months-old cache: every endpoint, trial, threshold
@@ -51,6 +64,8 @@ USAGE
     python src/data_creation/run_data_creation.py --allow-classification       # the live run
     python src/data_creation/run_data_creation.py --publications <00-04 output>.parquet ...
     python src/data_creation/run_data_creation.py --resume <run id>
+    python src/data_creation/run_data_creation.py --only 11 12 --no-archive  # apply review decisions
+    python src/data_creation/run_data_creation.py --only 12 --no-archive     # new publication rules
     python src/data_creation/run_data_creation.py --restore <snapshot>
 """
 
@@ -84,6 +99,9 @@ MESH = P.DATA_CREATION / "06_clinical_trials_mesh" / "clinical_trials_mesh.py"
 CITATIONS = P.DATA_CREATION / "07_field_thresholds" / "field_thresholds.py"
 COLLAB = P.DATA_CREATION / "08_collaborator_tagging" / "collaborator_tagging.py"
 FULLTEXT = P.DATA_CREATION / "09_policy_fulltext" / "policy_fulltext.py"
+UNION = P.DATA_CREATION / "10_corpus_union" / "corpus_union.py"
+VERSIONS = P.DATA_CREATION / "11_version_linking" / "version_linking.py"
+PUBFILTER = P.DATA_CREATION / "12_publication_filter" / "publication_filter.py"
 
 #: Where the corpus is written. P.SHOWCASE_PLUS resolves to whichever candidate EXISTS at
 #: import time, which after the archive step is none; the canonical location is the first.
@@ -103,13 +121,13 @@ OFFLINE_SEEDS = (
     P.ALTMETRIC_DIR / "altmetric_explorer_cache.jsonl",
     P.FOR_COUNTS_API,
     P.COLLAB_CACHE,
+    P.WORK_CITING_IDS,
 )
 
 UPSTREAM = (
-    ("00", "showcase scraper (00_scraper_showcase.py)"),
-    ("02", "deduplication of the BMRC whole-database copy"),
-    ("03", "candidate string matching on the BMRC copy"),
-    ("04", "three-model LLM tagging (GPU)"),
+    ("00", "showcase list matched to Dimensions (00_scraper_showcase.py) -> P.SHOWCASE_MATCH"),
+    ("03", "Dimensions API search, 11 name variants (03 stage 1)"),
+    ("04", "three-model LLM tagging (GPU) -> P.LLM_LABELS"),
 )
 
 
@@ -383,6 +401,28 @@ def development_input(source: Path, destination: Path) -> Path:
     return destination
 
 
+def offline_corpus_from_union(archived: Path, publications: Path, destination: Path) -> int:
+    """Offline stand-in for step 01 on stage 10's records: the archived corpus's rows for
+    the ids stage 10 kept, with stage 10's `source__*` columns added. Endpoint blocks come
+    from the archive, so this is the corpus the live run would build, on old links."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    pubs = pq.read_table(publications)
+    sources = [c for c in pubs.column_names if c.startswith("source__")]
+    table = pq.read_table(archived)
+    table = table.drop_columns([c for c in table.column_names if c.startswith(("source__", "work__"))])
+    table = table.filter(pc.is_in(table.column("id"), value_set=pubs.column("id")))
+    index = {rid: k for k, rid in enumerate(pubs.column("id").to_pylist())}
+    order = pa.array([index[rid] for rid in table.column("id").to_pylist()])
+    for name in sources:
+        table = table.append_column(name, pc.take(pubs.column(name), order))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table, destination, compression="zstd")
+    return table.num_rows
+
+
 def regenerate_side_csvs(ctx: Context) -> None:
     from utils.data_analysis_04_non_academic_sources import ensure_endpoint_csv
     for endpoint, path in (("clinical_trials", P.CT_CSV), ("policy_documents", P.POLICY_CSV)):
@@ -390,16 +430,31 @@ def regenerate_side_csvs(ctx: Context) -> None:
         ctx.say(f"  side CSV {P.raw_path(path)}")
 
 
+def run_union(ctx: Context, env: dict) -> None:
+    command = [sys.executable, str(UNION)]
+    if ctx.offline:
+        command += ["--archive-source", str(ctx.archived_corpus()), "--no-download"]
+    ctx.run(command, env)
+
+
 def run_endpoints(ctx: Context, env: dict) -> None:
     if ctx.offline:
         source = ctx.archived_corpus()
-        ctx.say(f"offline: copying the archived corpus instead of pulling ({P.raw_path(source)})")
-        CORPUS.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, CORPUS)
+        if P.PUBLICATIONS_INPUT.exists() and ctx.publications is None:
+            rows = offline_corpus_from_union(source, P.PUBLICATIONS_INPUT, CORPUS)
+            ctx.say(f"offline: the archived corpus's rows for stage 10's {rows:,} records, with "
+                    f"their source__ columns ({P.raw_path(source)})")
+        else:
+            ctx.say(f"offline: copying the archived corpus instead of pulling ({P.raw_path(source)})")
+            CORPUS.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, CORPUS)
     else:
         if ctx.publications is not None:
             publications = ctx.publications
             ctx.say(f"production input: {P.raw_path(publications)}")
+        elif P.PUBLICATIONS_INPUT.exists():
+            publications = P.PUBLICATIONS_INPUT
+            ctx.say(f"input: stage 10's records {P.raw_path(publications)}")
         else:
             publications = development_input(ctx.archived_corpus(),
                                              ctx.run_dir / "publications_input.parquet")
@@ -419,9 +474,34 @@ def run_fulltext(ctx: Context, env: dict) -> None:
     ctx.run(command, env)
 
 
+def _ids(path: Path) -> set:
+    import pyarrow.parquet as pq
+    return set(pq.read_table(path, columns=["id"]).column("id").to_pylist())
+
+
+def offline_altmetric_from_archive(archived: Path, corpus: Path, destination: Path) -> int:
+    """The archived Altmetric export's rows for the corpus's ids (offline stand-in for 05)."""
+    import pandas as pd
+
+    export = pd.read_csv(archived)
+    if "id" in export:
+        export = export[export["id"].isin(_ids(corpus))]
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    export.to_csv(destination, index=False)
+    return len(export)
+
+
 def run_altmetric(ctx: Context, env: dict) -> None:
     command = [sys.executable, str(ALTMETRIC), "--input", str(CORPUS), "--allow-missing-doi"]
     if ctx.offline:
+        # The Explorer cache is keyed on the uploaded PID LIST, so it answers only the list
+        # it was built from. Once stage 10 has changed the corpus's ids, no offline run can
+        # be answered from it: copy the archived export's rows for these ids instead.
+        if _ids(CORPUS) != _ids(ctx.archived_corpus()):
+            rows = offline_altmetric_from_archive(ctx.archived(P.ALTMETRIC_CSV), CORPUS, P.ALTMETRIC_CSV)
+            ctx.say(f"offline: the corpus ids differ from the archived corpus's, so the Explorer "
+                    f"cache cannot answer; copied the archived export's {rows:,} rows for them")
+            return
         command += ["--max-pid-rounds", "1"]     # later rounds are new lists: not in the cache
     ctx.run(command, env)
 
@@ -440,6 +520,17 @@ def run_citations(ctx: Context, env: dict) -> None:
     ctx.run(command, env)
 
 
+def run_versions(ctx: Context, env: dict) -> None:
+    command = [sys.executable, str(VERSIONS), "--corpus", str(CORPUS)]
+    if ctx.offline:
+        command.append("--no-citing-pull")
+    ctx.run(command, env)
+
+
+def run_pubfilter(ctx: Context, env: dict) -> None:
+    ctx.run([sys.executable, str(PUBFILTER), "--corpus", str(CORPUS)], env)
+
+
 def run_collab(ctx: Context, env: dict) -> None:
     if not (ctx.offline or ctx.allow_classification):
         raise SkipStage("needs --allow-classification (the paid Claude pass)")
@@ -454,12 +545,18 @@ class SkipStage(Exception):
 
 
 STAGES = (
+    # 10 and 11 are numbered last but bracket the pulls: collect first, link at the end.
+    Stage("10", "corpus union: sources, full records, version links", (DIMENSION_KEY,), run_union),
     Stage("01", "all-endpoints wide corpus + side CSVs", (DIMENSION_KEY,), run_endpoints),
     # 09 is numbered last but runs second: it needs only 01's policy block.
     Stage("09", "policy document full texts (cached, keyless)", (), run_fulltext),
     Stage("05", "Altmetric Explorer (PID fallback rounds)", ALTMETRIC_KEYS, run_altmetric),
     Stage("06", "clinical-trial MeSH into the corpus", (), run_mesh),
     Stage("07", "field citation thresholds + UKB citation counts", (DIMENSION_KEY,), run_citations),
+    # 11 before 08 so the paid stage stays last; it needs 05/06/07's outputs, not 08's.
+    Stage("11", "version links -> work__ columns (+ citing ids)", (DIMENSION_KEY,), run_versions),
+    # 12 right after 11: which works are publications (D61), and 03's per-unit UKB arm.
+    Stage("12", "publication classes -> pub__ columns (keyless)", (), run_pubfilter),
     Stage("08", "collaborator classification (Claude, paid)", (ANTHROPIC_KEY,), run_collab),
 )
 
@@ -494,6 +591,24 @@ def headline_counts(corpus: Path, altmetric: Path, thresholds: Path, collab: Pat
         names = pq.read_schema(corpus).names
         out["corpus rows"] = pq.read_metadata(corpus).num_rows
         out["corpus columns"] = len(names)
+        flags = [c for c in ("source__showcase", "source__search_llm", "source__version_link",
+                             "work__is_canonical", "work__version_role", "pub__is_publication")
+                 if c in names]
+        if flags:
+            f = pd.read_parquet(corpus, columns=flags)
+            if "source__showcase" in f:
+                out["records found by the showcase"] = int(f["source__showcase"].sum())
+            if "source__search_llm" in f:
+                out["records found by the search (3/3)"] = int(f["source__search_llm"].sum())
+            if "source__version_link" in f:
+                out["records added by version links"] = int(f["source__version_link"].ne("").sum())
+            if "work__is_canonical" in f:
+                out["works (canonical records)"] = int(f["work__is_canonical"].sum())
+            if "work__version_role" in f:
+                out["preprint-only works"] = int((f["work__is_canonical"]
+                                                  & f["work__version_role"].eq("preprint")).sum())
+            if "pub__is_publication" in f:
+                out["publications (papers unit)"] = int(f["pub__is_publication"].sum())
         columns = ["times_cited"] + [c for e in ENDPOINTS for c in (f"{e}__id", f"{e}__n_links")
                                      if c in names]
         if "clinical_trials__mesh_leaf" in names:
@@ -563,7 +678,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     selection.add_argument("--from", dest="start", metavar="STAGE")
     selection.add_argument("--only", nargs="+", metavar="STAGE")
     parser.add_argument("--publications", type=Path,
-                        help="production input: the publication parquet stages 00-04 produce")
+                        help="override step 01's input (default: stage 10's P.PUBLICATIONS_INPUT)")
     parser.add_argument("--offline", action="store_true",
                         help="development: no keyed API call anywhere; caches seeded from the archive")
     parser.add_argument("--allow-classification", action="store_true",
@@ -602,7 +717,10 @@ def write_manifest(ctx: Context, run_id: str, rows: list[dict], started: str) ->
     manifest = {
         "run_id": run_id,
         "mode": "offline" if ctx.offline else "live",
-        "input": P.raw_path(ctx.publications) if ctx.publications else "development: archived corpus",
+        "input": (P.raw_path(ctx.publications) if ctx.publications
+                  else f"stage 10: {P.raw_path(P.PUBLICATIONS_INPUT)}" if P.PUBLICATIONS_INPUT.exists()
+                  else "development: archived corpus"),
+        "sources": {"showcase": P.raw_path(P.SHOWCASE_MATCH), "labels": P.raw_path(P.LLM_LABELS)},
         "snapshot": ctx.snapshot.name if ctx.snapshot else None,
         "started_utc": started,
         "updated_utc": datetime.now(timezone.utc).isoformat(),
@@ -645,8 +763,9 @@ def main(argv=None) -> int:
         for path, size in archive_plan():
             print(f"  {P.raw_path(path):<80} {size / 1e6:10.1f} MB")
         print("step-01 input:", P.raw_path(args.publications) if args.publications
-              else ("offline: archived corpus copied" if args.offline
-                    else "development: archived corpus's publication columns"))
+              else "stage 10's records " + P.raw_path(P.PUBLICATIONS_INPUT)
+              + (" (offline: the archived corpus's rows for them)" if args.offline else ""))
+        print("stage-10 sources:", P.raw_path(P.SHOWCASE_MATCH), "+", P.raw_path(P.LLM_LABELS))
         print("stages:", ", ".join(f"{s.id} {s.name}" for s in stages))
         if not args.offline:
             missing = missing_credentials(stages, args.allow_classification, environ)

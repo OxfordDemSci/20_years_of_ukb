@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,13 @@ def publication_rows():
 
 
 class AcademicCutoffTests(unittest.TestCase):
+    def setUp(self):
+        # These fixtures test the date window on synthetic files that carry no work__ /
+        # source__ columns; the unit of analysis (D60) has its own tests.
+        env = patch.dict(os.environ, {"UKB_ANALYSIS_UNIT": "records"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_both_count_arms_and_totals_keep_only_2013_through_2025(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

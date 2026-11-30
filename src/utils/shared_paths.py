@@ -178,6 +178,44 @@ COLLAB_FLAGGED = COLLABORATION / "non_academic_flagged_full_company.csv"
 # batch. It is what makes a re-run free, so it is named here rather than in the notebook.
 COLLAB_CACHE = COLLABORATION / "collab_classifier_cache.jsonl"
 
+# -- the corpus build: collect every source, then link versions (stages 10 and 11) ----
+# The two UPSTREAM products stage 10 reads. Inputs, never archived or moved by the runner:
+# the showcase list matched to Dimensions by `00_scraper_showcase.py` (id,title; a new
+# pull is a new dated file, the newest wins), and the three-model labels of the API
+# search hits (`04_llm_tagging/consensus.py`; 3/3 TRUE is accepted).
+def _newest(directory: Path, pattern: str, fallback: str) -> Path:
+    found = sorted(directory.glob(pattern)) if directory.is_dir() else []
+    return found[-1] if found else directory / fallback
+
+
+SHOWCASE_MATCH = _newest(DATA, "ukb_showcase_dimensions_id_title_*.csv",
+                         "ukb_showcase_dimensions_id_title.csv")
+LLM_LABELS = VALIDATION / "three_model_combined_labels.csv.gz"
+# Dated copies of the public showcase list (keyless TSV) that stage 10 joins on PMID/DOI to
+# give each record its showcase pub_ids. A source kept across runs, like POLICY_FULLTEXT.
+SHOWCASE_LISTS = SHOWCASE / "lists"
+# What stages 10 and 11 write: the union with its provenance, the publication parquet that
+# is stage 01's input, the version pairs, the review queue, the citing-id pull. Archived
+# with the other outputs, so every run links afresh.
+CORPUS_BUILD = DATA / "corpus_build"
+CORPUS_UNION = CORPUS_BUILD / "union.parquet"
+PUBLICATIONS_INPUT = CORPUS_BUILD / "publications.parquet"
+VERSION_PAIRS = CORPUS_BUILD / "version_pairs.csv"
+VERSION_REVIEW_QUEUE = CORPUS_BUILD / "version_review_queue.csv"
+WORK_CITING_IDS = CORPUS_BUILD / "work_citing_ids.jsonl"
+# A reviewer's accept/reject per version pair. Human work, kept across runs, never archived.
+CORPUS_REVIEW = DATA / "corpus_review"
+VERSION_REVIEW_DECISIONS = CORPUS_REVIEW / "version_review_decisions.csv"
+#: Hand classifications stage 12 applies over its rules (id, record_class, reason; D61).
+PUBLICATION_OVERRIDES = CORPUS_REVIEW / "publication_overrides.csv"
+# Stage 12 (publication filter, D61). Its input — Crossref's keyless Retraction Watch CSV,
+# downloaded into a dated folder (gitlab.com/crossref/retraction-watch-data) — is kept
+# across runs and never archived, like the review decisions: refreshing it is a deliberate
+# act, and the stage records the file's sha256 in its report.
+RETRACTION_WATCH = DATA / "external" / "retraction_watch_2026-11-30" / "retraction_watch.csv"
+PUBLICATION_FILTER_REPORT = CORPUS_BUILD / "publication_filter_report.csv"
+PUBLICATION_EXCLUSIONS = CORPUS_BUILD / "publication_exclusions.csv"
+
 # -- data creation: one runner rebuilds everything above that it owns -----------------
 # `src/data_creation/run_data_creation.py` archives each of these, then pulls them fresh.
 # This tuple IS the list of what the pipeline produces: the archive step moves exactly
@@ -186,6 +224,7 @@ COLLAB_CACHE = COLLABORATION / "collab_classifier_cache.jsonl"
 DATA_ARCHIVE = DATA / "archive"
 DATA_CREATION_MANIFEST = DATA / "data_creation_manifest.json"
 DATA_CREATION_OUTPUTS = (
+    CORPUS_BUILD,
     SHOWCASE_PLUS,
     ENDPOINT_STATS,
     ENDPOINT_TABLES,

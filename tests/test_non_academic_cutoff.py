@@ -1,6 +1,7 @@
 """Outcomes and cached rows must stay inside the inclusive 2013–2025 window."""
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -37,6 +38,13 @@ def _write_wide(path: Path, endpoint: str, fields: dict) -> Path:
 
 
 class NonAcademicCutoffTests(unittest.TestCase):
+    def setUp(self):
+        # These fixtures test the date window on synthetic files that carry no work__ /
+        # source__ columns; the unit of analysis (D60) has its own tests.
+        env = patch.dict(os.environ, {"UKB_ANALYSIS_UNIT": "records"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_default_collaboration_metrics_include_2013(self):
         frame = pd.DataFrame({"year": [2012, 2013, 2025, 2026],
                               "non_academic_flag": [1, 1, 1, 1]})

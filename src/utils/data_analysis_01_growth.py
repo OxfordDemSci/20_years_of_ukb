@@ -15,7 +15,7 @@ import seaborn as sns
 from matplotlib.colors import to_rgb, to_rgba
 from matplotlib.patches import Rectangle
 
-from .shared_showcase import load_showcase
+from .shared_showcase import analysis_unit, load_showcase
 from .shared_analysis_window import (
     ANALYSIS_START_DATE, ANALYSIS_START_YEAR, ANALYSIS_END_DATE, ANALYSIS_END_YEAR,
     filter_analysis_window,
@@ -75,8 +75,9 @@ BASE_COLUMNS = [
 NON_ACADEMIC_SECTORS = ("Company", "Government", "Healthcare", "Nonprofit")
 
 
-def load_growth_papers(endpoint_specs=ENDPOINT_SPECS):
-    """Load and normalize only the showcase columns required by this analysis."""
+def load_growth_papers(endpoint_specs=ENDPOINT_SPECS, unit=None):
+    """Load and normalize only the showcase columns required by this analysis, in the
+    unit of analysis (`shared_showcase.analysis_unit`: papers unless set otherwise)."""
     endpoint_columns = [
         column
         for key, spec in endpoint_specs.items()
@@ -91,6 +92,7 @@ def load_growth_papers(endpoint_specs=ENDPOINT_SPECS):
     papers = load_showcase(
         columns=BASE_COLUMNS + endpoint_columns,
         parse=parse_columns,
+        unit=analysis_unit(unit),
     )
     papers["publication_date"] = pd.to_datetime(papers["date"], errors="coerce")
     papers["year"] = pd.to_numeric(papers["year"], errors="coerce").astype("Int64")

@@ -28,7 +28,7 @@ from utils.shared_analysis_window import (
     ANALYSIS_START_DATE, ANALYSIS_START_YEAR, ANALYSIS_END_DATE, ANALYSIS_END_YEAR,
     filter_analysis_window,
 )
-from utils.shared_showcase import load_showcase
+from utils.shared_showcase import analysis_unit, load_showcase
 
 
 EMBEDDING_MODEL_NAME = "allenai-specter"
@@ -134,8 +134,11 @@ def prepare_publications(frame):
     return _prepare_publications(frame)
 
 
-def load_publications(path=None):
-    return prepare_publications(load_showcase(path=Path(path) if path is not None else P.SHOWCASE_PLUS))
+def load_publications(path=None, unit=None):
+    """Topic-model inputs in the unit of analysis: one text per paper-level work by default, so a
+    preprint and its paper do not weigh the same study twice in the fit."""
+    return prepare_publications(load_showcase(path=Path(path) if path is not None else P.SHOWCASE_PLUS,
+                                              unit=analysis_unit(unit)))
 
 
 def grid_cache_paths(publications, cache_dir=None):

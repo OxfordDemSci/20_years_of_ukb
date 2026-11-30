@@ -1,5 +1,18 @@
+"""Stage 00 — the UK Biobank showcase publication list, matched to Dimensions ids.
+
+Upstream of `run_data_creation.py`: its main output (`id,title`, one row per matched
+Dimensions record, dated) is `P.SHOWCASE_MATCH`, which stage 10 unions with the search
+route. Every showcase row is kept somewhere (requirement R2): the audit file lists every
+row with how it matched — including rows that repeat a DOI, PMID or pub_id and rows that
+map to a Dimensions id an earlier row already took — and the unmatched file lists the rows
+Dimensions does not hold. Both are written by default beside the main output.
+
+    DIMENSIONS_API_KEY=... python src/data_creation/00_scraper_showcase.py
+"""
+
 import argparse
 import csv
+from datetime import datetime, timezone
 import html
 import io
 import json
@@ -17,11 +30,15 @@ DIMENSIONS_AUTH_URL = "https://app.dimensions.ai/api/auth.json"
 DIMENSIONS_QUERY_URL = "https://app.dimensions.ai/api/dsl/v2"
 
 
+DATA = Path(__file__).resolve().parents[2] / "data"
+TODAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, default=Path("ukb_showcase_dimensions_id_title.csv"))
-    parser.add_argument("--audit-output", type=Path)
-    parser.add_argument("--unmatched-output", type=Path)
+    parser.add_argument("--output", type=Path, default=DATA / f"ukb_showcase_dimensions_id_title_{TODAY}.csv")
+    parser.add_argument("--audit-output", type=Path, default=DATA / f"ukb_showcase_dimensions_audit_{TODAY}.csv")
+    parser.add_argument("--unmatched-output", type=Path, default=DATA / f"ukb_showcase_unmatched_{TODAY}.csv")
     parser.add_argument("--batch-size", type=int, default=400)
     parser.add_argument("--sleep", type=float, default=2.1)
     parser.add_argument("--retries", type=int, default=5)
@@ -39,7 +56,8 @@ def normalize_pmid(value):
 
 
 def normalize_doi(value):
-    return (value or "").strip().lower()
+    text = (value or "").strip().lower()
+    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi\s*:\s*)", "", text).rstrip(" .")
 
 
 def request_json(url, payload=None, token=None, query=None, retries=5):
@@ -117,9 +135,12 @@ def parse_showcase(text):
         }
         for row in reader
     ]
-    rows = deduplicate(rows, "doi")
-    rows = deduplicate(rows, "pmid")
-    rows = deduplicate(rows, "showcase_pub_id", keep_blank=False)
+    # Every row is kept: one that repeats an earlier row's DOI, PMID or pub_id is marked,
+    # not dropped, so its pub_id survives into the audit (it was lost before 2026-11-25).
+    first = {id(r) for r in deduplicate(deduplicate(deduplicate(rows, "doi"), "pmid"),
+                                        "showcase_pub_id", keep_blank=False)}
+    for row in rows:
+        row["repeats_earlier_row"] = id(row) not in first
     return rows
 
 
@@ -165,6 +186,7 @@ def match_rows(rows, pmid_results, doi_results):
     matched = []
     unmatched = []
     seen_ids = set()
+    audit = []
     for row in rows:
         publication = pmid_results.get(row["pmid"]) if row["pmid"] else None
         method = "pmid" if publication else ""
@@ -172,22 +194,24 @@ def match_rows(rows, pmid_results, doi_results):
             publication = doi_results.get(row["doi"])
             method = "doi" if publication else ""
         if not publication:
-            unmatched.append(row)
+            unmatched.append({k: row[k] for k in ("showcase_pub_id", "pmid", "doi", "showcase_title")})
             continue
+        entry = {
+            "id": publication["id"],
+            "title": publication["title"] or row["showcase_title"],
+            "pmid": publication["pmid"] or row["pmid"],
+            "doi": publication["doi"] or row["doi"],
+            "showcase_pub_id": row["showcase_pub_id"],
+            "match_method": method,
+            "repeats_earlier_row": row["repeats_earlier_row"],
+            "id_taken_by_earlier_row": publication["id"] in seen_ids,
+        }
+        audit.append(entry)
         if publication["id"] in seen_ids:
             continue
         seen_ids.add(publication["id"])
-        matched.append(
-            {
-                "id": publication["id"],
-                "title": publication["title"] or row["showcase_title"],
-                "pmid": publication["pmid"] or row["pmid"],
-                "doi": publication["doi"] or row["doi"],
-                "showcase_pub_id": row["showcase_pub_id"],
-                "match_method": method,
-            }
-        )
-    return matched, unmatched
+        matched.append(entry)
+    return matched, unmatched, audit
 
 
 def write_csv(path, fieldnames, rows):
@@ -211,13 +235,14 @@ def main():
     pmid_results = query_dimensions(token, "pmid", pmids, args.batch_size, args.sleep, args.retries)
     dois = [row["doi"] for row in rows if row["doi"] and (not row["pmid"] or row["pmid"] not in pmid_results)]
     doi_results = query_dimensions(token, "doi", dois, args.batch_size, args.sleep, args.retries)
-    matched, unmatched = match_rows(rows, pmid_results, doi_results)
+    matched, unmatched, audit = match_rows(rows, pmid_results, doi_results)
     write_csv(args.output, ["id", "title"], ({"id": row["id"], "title": row["title"]} for row in matched))
     if args.audit_output:
         write_csv(
             args.audit_output,
-            ["id", "title", "pmid", "doi", "showcase_pub_id", "match_method"],
-            matched,
+            ["id", "title", "pmid", "doi", "showcase_pub_id", "match_method",
+             "repeats_earlier_row", "id_taken_by_earlier_row"],
+            audit,
         )
     if args.unmatched_output:
         write_csv(
@@ -228,7 +253,9 @@ def main():
     print(
         json.dumps(
             {
-                "showcase_rows_after_deduplication": len(rows),
+                "showcase_rows": len(rows),
+                "showcase_rows_repeating_an_earlier_row": sum(r["repeats_earlier_row"] for r in rows),
+                "showcase_rows_matched": len(audit),
                 "mapped_dimensions_publications": len(matched),
                 "unmatched_showcase_publications": len(unmatched),
                 "output": str(args.output),

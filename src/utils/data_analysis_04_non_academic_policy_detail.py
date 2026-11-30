@@ -33,6 +33,7 @@ import pandas as pd
 
 from utils import shared_paths as P
 from utils.shared_analysis_window import filter_analysis_window
+from utils.shared_showcase import analysis_unit, apply_unit, unit_columns, work_id_map
 
 # =============================================================================
 # Publisher classification
@@ -227,11 +228,13 @@ def names_ukb(title, abstract) -> bool:
 
 
 def corpus_papers(columns=("id", "year", "title", "journal", "times_cited",
-                           "field_citation_ratio", "altmetric")) -> pd.DataFrame:
-    """Corpus papers with the metadata a policy reader needs (journal title flattened;
-    `names_ukb` added whenever the title is read)."""
+                           "field_citation_ratio", "altmetric"), unit=None) -> pd.DataFrame:
+    """Corpus papers in the unit of analysis (papers unless set otherwise) with the metadata
+    a policy reader needs (journal title flattened; `names_ukb` added whenever the title is
+    read)."""
     read = list(columns) + (["abstract"] if "title" in columns else [])
-    frame = pd.read_parquet(P.SHOWCASE_PLUS, columns=read)
+    unit = analysis_unit(unit)
+    frame = apply_unit(pd.read_parquet(P.SHOWCASE_PLUS, columns=unit_columns(read, unit)), unit)[read]
     if "journal" in frame:
         frame["journal"] = frame["journal"].map(lambda v: _get(_as_obj(v), "title"))
     if "abstract" in frame:
@@ -249,6 +252,8 @@ def load_documents(window: bool = True, papers: pd.DataFrame | None = None) -> p
         raw = filter_analysis_window(raw, year_col="year", date_col=None)
     papers = corpus_papers(("id",)) if papers is None else papers
     ukb = set(papers["id"])
+    # A document citing a preprint cites that preprint's work: map before intersecting.
+    work_of = {} if analysis_unit() == "records" else work_id_map()
 
     org = raw["publisher_org"].map(_as_obj)
     pub_ids = raw["publication_ids"].map(_as_obj).map(lambda v: list(v) if isinstance(v, (list, np.ndarray)) else [])
@@ -264,7 +269,7 @@ def load_documents(window: bool = True, papers: pd.DataFrame | None = None) -> p
         "linkout": raw["linkout"].values,
         "dimensions_url": raw["dimensions_url"].values,
         "n_refs": pub_ids.map(len).values,
-        "ukb_ids": pub_ids.map(lambda ids: sorted(set(ids) & ukb)).values,
+        "ukb_ids": pub_ids.map(lambda ids: sorted({work_of.get(i, i) for i in ids} & ukb)).values,
     })
     out["publisher_short"] = out["publisher_acronym"].fillna(out["publisher"])
     out["n_ukb"] = out["ukb_ids"].map(len)

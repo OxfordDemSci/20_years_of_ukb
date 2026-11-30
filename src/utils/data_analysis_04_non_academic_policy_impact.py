@@ -219,8 +219,14 @@ def load_inputs() -> dict:
 
 def altmetric_counts() -> pd.DataFrame:
     """News and policy mention counts per corpus id from the Altmetric Explorer export
-    (highest-scoring record where one id matched two)."""
+    (highest-scoring record where one id matched two). Under a works unit the id is first
+    mapped to its work, so a work keeps its highest-scoring version's record."""
+    from utils.shared_showcase import analysis_unit, work_id_map
+
     alt = pd.read_csv(P.ALTMETRIC_CSV)
+    if analysis_unit() != "records":
+        work_of = work_id_map()
+        alt["id"] = alt["id"].map(lambda i: work_of.get(i, i) if isinstance(i, str) else i)
     alt = (alt.dropna(subset=["id"]).sort_values("Altmetric Attention Score", ascending=False)
            .drop_duplicates("id"))
     return alt.rename(columns={"News mentions": "news_mentions",
@@ -838,52 +844,76 @@ def covid_policies(links: pd.DataFrame, docs: pd.DataFrame, panel: pd.DataFrame)
     return fam.sort_values(["region", "first_year"]).reset_index(drop=True)
 
 
-#: How a citation is used, one category per link, from the Layer-2 coding (after
-#: `L2.analysable`), in precedence order: a link that feeds a recommendation counts there
-#: even if it is also in the evidence review.
-USAGE_ORDER = ["Feeds a recommendation", "Evidence review", "Method or data source",
-               "Background or other mention", "Reference list only", "Not determinable"]
-INSTRUMENT_GROUPS = {"binding_rule": "Rule or guideline", "guideline_recommendation": "Rule or guideline",
-                     "evidence_synthesis": "Evidence synthesis", "strategy_plan": "Strategy or plan",
-                     "advisory_briefing": "Advisory report or briefing",
-                     "research_hosted_as_policy": "Research hosted as policy"}
-INSTRUMENT_ORDER = ["Rule or guideline", "Evidence synthesis", "Strategy or plan",
-                    "Advisory report or briefing", "Research hosted as policy"]
+#: Layer-2 fields as the analysis labels them (codebook v2; v1 answers are mapped onto the
+#: same fields by `L2.coded_table`). One field per figure column.
+USE_LABELS = {"in_text": "Used in the text", "reference_list_only": "Reference list only",
+              "not_determinable": "Not determinable"}
+USE_ORDER = list(USE_LABELS.values())
+#: Sections in precedence order: a link coded in several sections is drawn once, in the one
+#: closest to a decision (44 of 747 v1 links had two sections).
+SECTION_LABELS = {"recommendation": "Recommendation", "executive_summary": "Executive summary",
+                  "evidence_review": "Evidence review", "background": "Background",
+                  "annex_table": "Annex or table", "consultation": "Consultation"}
+SECTION_ORDER = list(SECTION_LABELS.values())
+PURPOSE_LABELS = {"finding": "Finding", "method_data": "Method or data", "contrary": "Contrary",
+                  "set_aside": "Considered and set aside", "unclear": "Unclear"}
+PURPOSE_ORDER = list(PURPOSE_LABELS.values())
+#: Where each link ends: the section where the text uses it, or why no use is shown.
+FINAL_ORDER = SECTION_ORDER + USE_ORDER[1:]
+GENRE_ORDER = [g.replace("_", " ").capitalize() for g in PD.GENRE_ORDER]
 
 
-def usage_category(location, role, actionable) -> str:
-    loc = set(location) if isinstance(location, (list, tuple, np.ndarray)) else set()
-    if actionable or "recommendation_decision" in loc:
-        return USAGE_ORDER[0]
-    if "reference_list_only" in loc:
-        return USAGE_ORDER[4]
-    if "not_determinable" in loc or not loc:
-        return USAGE_ORDER[5]
-    if role == "method_data_source":
-        return USAGE_ORDER[2]
-    if "evidence_review" in loc:
-        return USAGE_ORDER[1]
-    return USAGE_ORDER[3]
+def genre_label(genre) -> str | None:
+    return genre.replace("_", " ").capitalize() if isinstance(genre, str) else None
+
+
+def primary_section(sections) -> str | None:
+    """The one section a link is drawn in: the first of `SECTION_LABELS` it was coded in."""
+    s = set(sections) if isinstance(sections, (list, tuple, np.ndarray)) else set()
+    return next((label for key, label in SECTION_LABELS.items() if key in s), None)
 
 
 def usage_links(coded: pd.DataFrame, docs: pd.DataFrame) -> pd.DataFrame:
-    """Layer-2 links (already `analysable`) with region, document type and usage category."""
+    """Layer-2 links (already `analysable`) with region, genre and the labels the figures use:
+    `use_label`, `section` (links used in the text only), `purpose_label`, and `final` (the
+    section, or why no in-text use is shown)."""
     out = with_region(coded, docs)
     out["genre"] = out["policy_id"].map(docs.drop_duplicates("id").set_index("id")["genre"])
     out["policy_genre"] = out["genre"].isin(PD.POLICY_GENRES)
-    out["document_type"] = out["instrument"].map(INSTRUMENT_GROUPS)
-    out["usage"] = [usage_category(l, r, a) for l, r, a in
-                    zip(out["location"], out["role"], out["actionable"])]
+    out["genre_label"] = out["genre"].map(genre_label)
+    out["use_label"] = out["use"].map(USE_LABELS)
+    out["section"] = pd.Series([primary_section(s) if u == "in_text" else None
+                                for s, u in zip(out["sections"], out["use"])], index=out.index, dtype=object)
+    out["purpose_label"] = out["purpose"].map(PURPOSE_LABELS)
+    out["final"] = out["section"].fillna(out["use_label"])
     return out
 
 
 def usage_table(usage: pd.DataFrame, by: str) -> pd.DataFrame:
-    """Links by `by` × usage category, counts and row shares."""
-    order = REGION_ORDER if by == "region" else INSTRUMENT_ORDER
-    tab = pd.crosstab(usage[by], usage["usage"]).reindex(index=order, columns=USAGE_ORDER, fill_value=0)
+    """Links by `by` (region or genre_label) × where they end (`FINAL_ORDER`), counts and row shares."""
+    order = REGION_ORDER if by == "region" else GENRE_ORDER
+    tab = pd.crosstab(usage[by], usage["final"]).reindex(index=order, columns=FINAL_ORDER, fill_value=0)
     tab = tab.loc[tab.sum(axis=1) > 0]
     shares = tab.div(tab.sum(axis=1), axis=0).add_suffix(" (share)")
     return tab.assign(links=tab.sum(axis=1)).join(shares).reset_index()
+
+
+def usage_summary(usage: pd.DataFrame) -> pd.DataFrame:
+    """The coded questions one block each: links per answer, and the share of the links the
+    question applies to (`of`). Sections are multi-label, so their shares can sum above 1;
+    'main section' is the one-per-link version the figures draw."""
+    n, used = len(usage), usage.loc[usage["use"] == "in_text"]
+    secs = used["sections"].explode()
+    rows = [("Used in the text?", lab, int((usage["use_label"] == lab).sum()), n) for lab in USE_ORDER]
+    rows += [("Sections (all coded)", lab, int((secs == key).sum()), len(used))
+             for key, lab in SECTION_LABELS.items()]
+    rows += [("Main section (one per link)", lab, int((used["section"] == lab).sum()), len(used))
+             for lab in SECTION_ORDER]
+    rows += [("What for?", lab, int((used["purpose_label"] == lab).sum()), len(used)) for lab in PURPOSE_ORDER]
+    rows += [("Feeds a decision?", "Yes", int(usage["feeds_decision"].astype(bool).sum()), n)]
+    out = pd.DataFrame(rows, columns=["question", "answer", "links", "of"])
+    out["share"] = out["links"] / out["of"].where(out["of"] > 0)
+    return out
 
 
 # =============================================================================
@@ -901,75 +931,95 @@ def _band(ax, x0, x1, y0a, y0b, y1a, y1b, color, alpha=0.55):
 
 
 def alluvial(ax, frame: pd.DataFrame, stages: list[str], orders: list[list[str]],
-             colors: list[dict], labels: list[str], node_width=0.06, gap=0.02, style=None):
-    """A three-stage Sankey (alluvial) diagram on `ax`, one unit per row of `frame`.
+             colors: list[dict], labels: list[str], node_width=0.06, gap=0.03, bands="source",
+             style=None):
+    """A Sankey (alluvial) diagram on `ax` with any number of stages, one unit per row.
 
-    Bands between stage 1 and 2 take stage 1's colour, bands between 2 and 3 take stage 3's,
-    so the left half reads 'where from' and the right half 'how used'."""
+    A row whose value at a stage is missing stops at the stage before: its band ends there
+    (e.g. links not used in the text have no section). All stages share one vertical scale and
+    are stacked from the top, so a stage only some rows reach sits level with the node they
+    come from. ``bands="source"`` colours every band by its row's first-stage category, so a
+    colour means the same thing in every column; ``"destination"`` colours bands after the
+    first transition by the node they flow into."""
     from matplotlib.patches import Rectangle
     S = _style()
-    total = len(frame)
-    xs = [0.0, 1.0, 2.0][:len(stages)]
-    nodes = []                         # per stage: {category: (y_bottom, y_top)}
+    xs = [float(i) for i in range(len(stages))]
+    present = []
     for stage, order in zip(stages, orders):
         counts = frame[stage].value_counts().reindex(order).dropna()
-        counts = counts[counts > 0]
-        span = 1 - gap * (len(counts) - 1)
+        present.append(counts[counts > 0])
+    unit = (1 - gap * (max(len(c) for c in present) - 1)) / len(frame)
+    nodes = []                         # per stage: {category: (y_bottom, y_top)}
+    for counts in present:
         y, pos = 1.0, {}
         for cat, n in counts.items():
-            h = span * n / total
-            pos[cat] = (y - h, y)
-            y -= h + gap
+            pos[cat] = (y - unit * n, y)
+            y -= unit * n + gap
         nodes.append(pos)
+    first = stages[0]
     for i in range(len(stages) - 1):
         left, right = stages[i], stages[i + 1]
-        flows = frame.groupby([left, right]).size()
+        split = bands == "source" and i > 0
+        keys = [left, right, first] if split else [left, right]
+        flows = frame.dropna(subset=[left, right]).groupby(keys).size()
         out_cursor = {c: top for c, (_, top) in nodes[i].items()}
         in_cursor = {c: top for c, (_, top) in nodes[i + 1].items()}
         for lc in nodes[i]:
             for rc in nodes[i + 1]:
-                n = flows.get((lc, rc), 0)
-                if not n:
-                    continue
-                h = (1 - gap * (len(nodes[i]) - 1)) * n / total
-                h_in = (1 - gap * (len(nodes[i + 1]) - 1)) * n / total
-                color = colors[i][lc] if i == 0 else colors[i + 1][rc]
-                _band(ax, xs[i] + node_width / 2, xs[i + 1] - node_width / 2,
-                      out_cursor[lc], out_cursor[lc] - h, in_cursor[rc], in_cursor[rc] - h_in, color)
-                out_cursor[lc] -= h
-                in_cursor[rc] -= h_in
+                for fc in (nodes[0] if split else [None]):
+                    n = flows.get((lc, rc, fc) if split else (lc, rc), 0)
+                    if not n:
+                        continue
+                    h = unit * n
+                    color = (colors[0][fc] if split else colors[0][lc] if i == 0
+                             else colors[i + 1].get(rc, S.neutral("muted")))
+                    _band(ax, xs[i] + node_width / 2, xs[i + 1] - node_width / 2,
+                          out_cursor[lc], out_cursor[lc] - h, in_cursor[rc], in_cursor[rc] - h, color)
+                    out_cursor[lc] -= h
+                    in_cursor[rc] -= h
+    last = len(stages) - 1
     for j, (x, pos) in enumerate(zip(xs, nodes)):
         for cat, (lo, hi) in pos.items():
             ax.add_patch(Rectangle((x - node_width / 2, lo), node_width, hi - lo,
-                                       facecolor=colors[j].get(cat, S.neutral("muted")), edgecolor="black"))
+                                   facecolor=colors[j].get(cat, "white"), edgecolor="black"))
             n = int((frame[stages[j]] == cat).sum())
             ha, dx = ("right", -node_width) if j == 0 else ("left", node_width)
             ax.text(x + dx, (lo + hi) / 2, f"{cat} ({n})", ha=ha, va="center",
                     fontsize=S.font_size("annot", style),
-                    bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1) if j == 1 else None)
+                    bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1) if 0 < j < last else None)
         ax.text(x, 1.04, labels[j], ha="center", va="bottom", fontsize=S.font_size("label", style),
                 fontweight="bold")
-    ax.set_xlim(-0.9, 2.95)
+    ax.set_xlim(-0.9, xs[-1] + 0.95)
     ax.set_ylim(-0.02, 1.1)
     ax.axis("off")
 
 
-def marimekko(ax, table: pd.DataFrame, by: str, colors: dict, style=None):
-    """Column width = links in the group; column height split by usage share."""
+def _ink(color) -> str:
+    """Black or white text, whichever reads on `color`."""
+    from matplotlib.colors import to_rgb
+    r, g, b = to_rgb(color)
+    return "white" if 0.299 * r + 0.587 * g + 0.114 * b < 0.5 else "black"
+
+
+def marimekko(ax, table: pd.DataFrame, by: str, colors: dict, order=None, style=None):
+    """Column width = links in the group; column height split by the share in each category
+    of `order` (default `FINAL_ORDER`), stacked bottom to top."""
     S = _style()
+    order = FINAL_ORDER if order is None else order
     widths = table["links"].to_numpy(dtype=float)
     lefts = np.concatenate([[0], np.cumsum(widths)[:-1]])
-    for cat in USAGE_ORDER:
+    bottom = np.zeros(len(table))
+    for cat in order:
+        if not table[cat].sum():
+            continue                    # no links anywhere: no bar, no legend entry
         share = table[f"{cat} (share)"].to_numpy()
-        bottom = np.zeros(len(table)) + sum(table[f"{c} (share)"].to_numpy()
-                                            for c in USAGE_ORDER[:USAGE_ORDER.index(cat)])
         ax.bar(lefts, share * 100, widths, bottom=bottom * 100, align="edge", color=colors[cat],
                edgecolor="black", label=cat)
         for x, w, s, b in zip(lefts, widths, share, bottom):
             if s >= 0.08 and w >= 40:
                 ax.text(x + w / 2, (b + s / 2) * 100, f"{s:.0%}", ha="center", va="center",
-                        fontsize=S.font_size("annot", style),
-                        color="white" if cat in (USAGE_ORDER[0], USAGE_ORDER[2]) else "black")
+                        fontsize=S.font_size("annot", style), color=_ink(colors[cat]))
+        bottom = bottom + share
     ax.set_xticks(lefts + widths / 2,
                   [f"{g}\n(n={int(n)})".replace("International organisation", "International\norganisation")
                    .replace("Rest of world", "Rest of\nworld").replace("Other Europe", "Other\nEurope")
@@ -981,12 +1031,21 @@ def marimekko(ax, table: pd.DataFrame, by: str, colors: dict, style=None):
     S.style_axis(ax, grid=False)
 
 
-def usage_colors() -> dict:
+def section_colors() -> dict:
+    """Proposed 2026-11-29 (awaiting approval): the decision red, evidence navy, the rest lighter."""
     S = _style()
     navy, red, cream, steel, light_red, blue, light_blue = S.categorical_colors(7)
-    return {"Feeds a recommendation": red, "Evidence review": light_red, "Method or data source": navy,
-            "Background or other mention": light_blue, "Reference list only": S.neutral("light"),
+    return dict(zip(SECTION_ORDER, [red, light_red, navy, light_blue, cream, steel]))
+
+
+def use_colors() -> dict:
+    S = _style()
+    return {"Used in the text": S.categorical_colors(6)[5], "Reference list only": S.neutral("light"),
             "Not determinable": S.neutral("muted")}
+
+
+def final_colors() -> dict:
+    return {**section_colors(), **{k: v for k, v in use_colors().items() if k != USE_ORDER[0]}}
 
 
 def region_colors() -> dict:
@@ -1002,32 +1061,42 @@ def _usage_scope(usage: pd.DataFrame) -> str:
 
 
 def figure_usage_sankey(usage: pd.DataFrame, style=None, name="policy_impact_E5a_usage_sankey"):
-    """E5a: Sankey, publisher region → document type → how the citation is used."""
+    """E5a: Sankey, publisher region → genre → used in the text? → where in the document →
+    what for. Links not used in the text stop at the third column; bands keep the region colour
+    (approved by the authors 2026-11-29; purpose column added at their request the same day)."""
     S = _style()
-    fig = S.new_figure(style, aspect="square", layout="constrained")
+    fig = S.new_figure(style, aspect="landscape", layout="constrained")
     ax = fig.add_subplot()
-    alluvial(ax, usage, ["region", "document_type", "usage"], [REGION_ORDER, INSTRUMENT_ORDER, USAGE_ORDER],
-             [region_colors(), {t: "white" for t in INSTRUMENT_ORDER}, usage_colors()],
-             ["Publisher", "Document type", "How UK Biobank is used"], style=style)
-    caption = ("How policy-genre documents (guidelines, evidence reviews, reports) use the UK Biobank "
-               "papers they cite: links from the publisher's "
-               "region, through the document type, to the most consequential use shown in the text ("
-               + _usage_scope(usage) + ").")
+    ends = {USE_ORDER[1]: S.neutral("light"), USE_ORDER[2]: S.neutral("muted")}
+    alluvial(ax, usage, ["region", "genre_label", "use_label", "section", "purpose_label"],
+             [REGION_ORDER, GENRE_ORDER, USE_ORDER, SECTION_ORDER, PURPOSE_ORDER],
+             [region_colors(), {}, ends, {}, {}],
+             ["Publisher", "Document genre", "Used in the text?", "Where it is used", "What for?"],
+             style=style)
+    caption = ("How policy-genre documents (guidelines, evidence reviews, reports) cite UK Biobank "
+               "papers: each band is a document–paper link, from the publisher's region and the "
+               "document genre to whether the text uses the paper; links used in the text continue "
+               "to the section where they are used (one per link: the one closest to a decision when "
+               "several are coded) and to what the paper is cited for. Bands are coloured by the "
+               "publisher's region throughout. (" + _usage_scope(usage) + ".)")
     return fig, S.savefig(fig, name, style=style, caption=caption)
 
 
 def figure_usage_marimekko(by_region: pd.DataFrame, n_documents: int, style=None,
                            name="policy_impact_E5b_usage_by_region"):
-    """E5b: Marimekko, usage share by publisher region (column width = links)."""
+    """E5b: Marimekko, where links end (section or why no in-text use) by publisher region."""
     S = _style()
     fig = S.new_figure(style, aspect="landscape", layout="constrained")
     ax = fig.add_subplot()
-    marimekko(ax, by_region, "region", usage_colors(), style=style)
-    S.black_legend(ax, loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=S.font_size("legend", style))
-    caption = ("How policy-genre documents (guidelines, evidence reviews, reports) use the UK Biobank "
-               "papers they cite, by publisher region; column width is proportional "
-               f"to the number of links ({int(by_region['links'].sum())} document–paper links in "
-               f"{n_documents} documents with a usable full text; Layer-2 model coding).")
+    marimekko(ax, by_region, "region", final_colors(), style=style)
+    handles, labels = ax.get_legend_handles_labels()
+    S.black_legend(ax, handles=handles[::-1], labels=labels[::-1], loc="upper left",
+                   bbox_to_anchor=(1.01, 1), fontsize=S.font_size("legend", style))
+    caption = ("How policy-genre documents (guidelines, evidence reviews, reports) cite UK Biobank "
+               "papers, by publisher region: the section where the text uses the paper (one per "
+               "link, the one closest to a decision), or why no use is shown. Column width is "
+               f"proportional to the number of links ({int(by_region['links'].sum())} document–paper "
+               f"links in {n_documents} documents with a usable full text; Layer-2 model coding).")
     return fig, S.savefig(fig, name, style=style, caption=caption)
 
 

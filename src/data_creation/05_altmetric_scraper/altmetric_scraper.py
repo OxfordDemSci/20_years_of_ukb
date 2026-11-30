@@ -94,7 +94,9 @@ API_KEY_ENV = "ALTMETRIC_API_KEY"
 API_SECRET_ENV = "ALTMETRIC_API_SECRET"
 
 # The five Explorer columns keep their order and names, so a reader written against the
-# single-round export still works; `id` is appended, never inserted.
+# single-round export still works; `id` is appended, never inserted. So is `altmetric_id`,
+# Altmetric's own record id: Altmetric merges some preprints with their papers, so two
+# corpus rows can carry ONE record, and stage 11 counts a work's mentions once per record.
 OUTPUT_COLUMNS = (
     "DOI",
     "Altmetric Attention Score",
@@ -102,6 +104,7 @@ OUTPUT_COLUMNS = (
     "Policy mentions",
     "Publication Date",
     "id",
+    "altmetric_id",
 )
 
 DEFAULT_PID_SPECS = (
@@ -910,6 +913,7 @@ def build_outputs(
                     "Policy mentions": safe_nonnegative_int(mentions.get("policy")),
                     "Publication Date": row_date,
                     "id": source_id,
+                    "altmetric_id": altmetric_id,
                 }
             )
             seen_keys.add(dedup_key)

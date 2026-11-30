@@ -1,5 +1,6 @@
 """Layer 2 policy coding, offline: a fake client stands in for the API (nothing is billed)."""
 
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -30,12 +31,13 @@ def _units():
     return L2.build_units(passages, meta, docs, texts)
 
 
-def _payload(claim=PASSAGE.split(". ")[0] + ".", loc=("recommendation_decision",)):
-    return {"instrument": "binding_rule", "citations": [
-        {"paper": "P1", "location": ["reference_list_only"], "role": "not_determinable",
-         "actionable": False, "timeliness": "unclear", "claim": ""},
-        {"paper": "P2", "location": list(loc), "role": "main", "actionable": True,
-         "timeliness": "yes", "claim": claim}]}
+def _payload(claim=PASSAGE.split(". ")[0] + ".", sections=("recommendation",), purpose="finding",
+             feeds=True, use="in_text"):
+    return {"research_paper": False, "citations": [
+        {"paper": "P1", "use": "reference_list_only", "sections": [], "purpose": "none",
+         "feeds_decision": False, "claim": ""},
+        {"paper": "P2", "use": use, "sections": list(sections), "purpose": purpose,
+         "feeds_decision": feeds, "claim": claim}]}
 
 
 class FakeClient:
@@ -49,9 +51,9 @@ class FakeClient:
         if self.fail:
             raise RuntimeError("boom")
         n = kw["messages"][0]["content"].count("=== P")
-        body = self.payload or {"instrument": "advisory_briefing", "citations": [
-            {"paper": f"P{i}", "location": ["not_determinable"], "role": "not_determinable",
-             "actionable": False, "timeliness": "unclear", "claim": ""} for i in range(1, n + 1)]}
+        body = self.payload or {"research_paper": False, "citations": [
+            {"paper": f"P{i}", "use": "not_determinable", "sections": [], "purpose": "none",
+             "feeds_decision": False, "claim": ""} for i in range(1, n + 1)]}
         return SimpleNamespace(
             stop_reason=self.stop, stop_details=None, model=kw["model"],
             content=[SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text=json.dumps(body))],
@@ -79,7 +81,7 @@ def test_units_are_deterministic_and_complete():
 
 
 def test_schema_is_closed():
-    for obj in (L2.SCHEMA, L2._CITATION):
+    for obj in (L2.SCHEMA, L2._CITATION, L2.V1_SCHEMA, L2._V1_CITATION):
         assert obj["additionalProperties"] is False
         assert set(obj["required"]) == set(obj["properties"])
 
@@ -130,12 +132,13 @@ def test_failures_raise_after_caching_the_rest(tmp_path, allowed):
     assert L2.read_jsonl(tmp_path / "c.jsonl") == []
 
 
-def _coded(tmp_path, payload):
+def _coded(tmp_path, payload, codebook="v2"):
     units = _units()[:1]
     cache = tmp_path / "c.jsonl"
-    cache.write_text(json.dumps({"policy_id": "policy.1", "hash": L2.unit_hash(units[0], "primary"),
+    cache.write_text(json.dumps({"policy_id": "policy.1",
+                                 "hash": L2.unit_hash(units[0], "primary", codebook),
                                  "payload": payload, "served_by": "claude-opus-5-5"}) + "\n")
-    return L2.coded_table(units, cache, "primary").set_index("paper_id")
+    return L2.coded_table(units, cache, "primary", codebook=codebook).set_index("paper_id")
 
 
 def test_checks_pass_on_a_clean_answer(tmp_path):
@@ -143,7 +146,8 @@ def test_checks_pass_on_a_clean_answer(tmp_path):
     assert t["ok"].all()
     assert t.loc["pub.2", "used_in_text"] and not t.loc["pub.1", "used_in_text"]
     assert t.loc["pub.1", "weak_route"] and not t.loc["pub.2", "weak_route"]
-    assert t.loc["pub.2", "instrument"] == "binding_rule"
+    assert t.loc["pub.2", "sections"] == ["recommendation"] and t.loc["pub.2", "feeds_decision"]
+    assert t.loc["pub.1", "use"] == "reference_list_only" and not t.loc["pub.2", "research_paper"]
 
 
 def test_claim_must_be_verbatim(tmp_path):
@@ -156,8 +160,13 @@ def test_claim_must_be_verbatim(tmp_path):
 
 
 def test_consistency_checks(tmp_path):
-    t = _coded(tmp_path, _payload(loc=("reference_list_only", "evidence_review")))
-    assert {"location_mixed", "claim_unexpected"} <= set(t.loc["pub.2", "problems"])
+    t = _coded(tmp_path, _payload(use="reference_list_only"))       # unused, yet sections/claim
+    assert t.loc["pub.2", "problems"] == ["unused_but_coded"]
+    t = _coded(tmp_path, _payload(sections=(), purpose="none"))
+    assert {"sections_missing", "purpose_missing"} <= set(t.loc["pub.2", "problems"])
+    t = _coded(tmp_path, _payload(feeds=False))                       # a finding in a recommendation
+    assert t.loc["pub.2", "problems"] == ["decision_inconsistent"]
+    assert _coded(tmp_path, _payload(feeds=False, purpose="set_aside")).loc["pub.2", "ok"]
     p = _payload()
     p["citations"] = p["citations"][1:] + [{**p["citations"][1], "paper": "P7"}]
     t = _coded(tmp_path, p)
@@ -172,17 +181,22 @@ def test_kappa_and_agreement():
     assert L2.cohen_kappa("aabb", "aabb") == 1
     assert L2.cohen_kappa("aabb", "abab") == pytest.approx(0.0)
     assert L2.cohen_kappa("aaaa", "aaaa") != L2.cohen_kappa("aaaa", "aaaa")   # nan: undefined
-    one = pd.DataFrame({"policy_id": ["a", "a", "b"], "paper_id": ["1", "2", "3"],
-                        "role": ["main", "sole", "main"], "actionable": [True, False, True],
-                        "timeliness": ["yes", "no", "no"], "used_in_text": [True] * 3,
-                        "location": [["evidence_review"], ["background_burden"], ["evidence_review", "annex_table"]],
-                        "instrument": ["binding_rule", "binding_rule", "strategy_plan"]})
+    one = pd.DataFrame({"policy_id": ["a", "a", "b", "b"], "paper_id": ["1", "2", "3", "4"],
+                        "use": ["in_text"] * 3 + ["reference_list_only"],
+                        "used_in_text": [True] * 3 + [False],
+                        "purpose": ["finding", "method_data", "finding", "none"],
+                        "feeds_decision": [True, False, True, False],
+                        "sections": [["evidence_review"], ["background"], ["evidence_review", "annex_table"], []],
+                        "research_paper": [False, False, True, True]})
     two = one.copy()
-    two.at[2, "location"] = ["evidence_review"]
+    two.at[2, "sections"] = ["evidence_review"]
+    two.at[3, "use"], two.at[3, "used_in_text"] = "not_determinable", False
     agr = L2.agreement(one, two).set_index("field")
-    assert agr.loc["role", "kappa"] == 1 and agr.loc["role", "n"] == 3
-    assert agr.loc["location (mean Jaccard)", "agreement"] == pytest.approx((1 + 1 + 0.5) / 3)
-    assert agr.loc["instrument (per document)", "n"] == 2
+    assert agr.loc["use", "n"] == 4 and agr.loc["use", "agreement"] == 0.75
+    assert agr.loc["used_in_text", "kappa"] == 1
+    assert agr.loc["purpose", "kappa"] == 1 and agr.loc["purpose", "n"] == 3    # both used only
+    assert agr.loc["sections (mean Jaccard)", "agreement"] == pytest.approx((1 + 1 + 0.5) / 3)
+    assert agr.loc["research_paper (per document)", "n"] == 2
 
 
 def test_validation_sample_is_stratified_and_reproducible():
@@ -207,11 +221,41 @@ def test_estimate_is_offline_and_positive():
 def test_failed_links_are_demoted_not_trusted(tmp_path):
     t = _coded(tmp_path, _payload(claim="Healthcare workers were 7 times more likely to die.")).reset_index()
     a = L2.analysable(t).set_index("paper_id")
-    assert a.loc["pub.2", "location"] == ["not_determinable"] and a.loc["pub.2", "role"] == "not_determinable"
-    assert not a.loc["pub.2", "actionable"] and a.loc["pub.2", "raw_role"] == "main"
-    assert a.loc["pub.1", "location"] == ["reference_list_only"]          # passing link untouched
+    assert a.loc["pub.2", "use"] == "not_determinable" and a.loc["pub.2", "sections"] == []
+    assert a.loc["pub.2", "purpose"] == "none" and not a.loc["pub.2", "feeds_decision"]
+    assert a.loc["pub.2", "raw_purpose"] == "finding" and a.loc["pub.2", "raw_sections"] == ["recommendation"]
+    assert a.loc["pub.1", "use"] == "reference_list_only"                 # passing link untouched
 
 
-def test_codebook_has_pilot_labels():
-    assert "consultation" in L2.LOCATIONS and "considered_excluded" in L2.ROLES
+def test_codebook_v2_asks_separate_questions():
+    assert "consultation" in L2.SECTIONS and "set_aside" in L2.PURPOSES
     assert "Never compose" in L2.SYSTEM_PROMPT
+    # weight (sole / main / one of many) and timeliness are gone; document type is a yes/no
+    assert not {"sole", "main", "one_of_many"} & set(L2.PURPOSES)
+    for word in ("timeliness", "instrument", "`role`", "`location`"):
+        assert word not in L2.SYSTEM_PROMPT
+    assert set(L2._CITATION["properties"]) == {"paper", *L2.FIELDS} - {"used_in_text"}
+
+
+def test_v1_prompt_is_frozen():
+    # The paid v1 cache is keyed on this prompt: any edit orphans it.
+    assert hashlib.sha256(L2.V1_SYSTEM_PROMPT.encode()).hexdigest()[:16] == "893c4afd45bc2292"
+    assert L2.unit_hash(_units()[0], "primary", "v1") != L2.unit_hash(_units()[0], "primary", "v2")
+
+
+def test_v1_answers_map_onto_v2_fields(tmp_path):
+    v1 = {"instrument": "research_hosted_as_policy", "citations": [
+        {"paper": "P1", "location": ["reference_list_only"], "role": "not_determinable",
+         "actionable": False, "timeliness": "unclear", "claim": ""},
+        {"paper": "P2", "location": ["evidence_review", "background_burden"], "role": "method_data_source",
+         "actionable": True, "timeliness": "yes", "claim": PASSAGE.split(". ")[0] + "."}]}
+    t = _coded(tmp_path, v1, codebook="v1")
+    assert t["ok"].all() and t["research_paper"].all() and (t["codebook"] == "v1").all()
+    assert t.loc["pub.1", "use"] == "reference_list_only" and t.loc["pub.1", "purpose"] == "none"
+    assert t.loc["pub.2", "sections"] == ["background", "evidence_review"]
+    assert t.loc["pub.2", "purpose"] == "method_data" and t.loc["pub.2", "feeds_decision"]
+    assert "role" not in t.columns and "timeliness" not in t.columns
+    v1["citations"][1]["role"] = "sole"
+    assert _coded(tmp_path, v1, codebook="v1").loc["pub.2", "purpose"] == "finding"   # weight dropped
+    v1["citations"][0]["location"] = ["reference_list_only", "evidence_review"]
+    assert "unused_but_coded" in _coded(tmp_path, v1, codebook="v1").loc["pub.1", "problems"]

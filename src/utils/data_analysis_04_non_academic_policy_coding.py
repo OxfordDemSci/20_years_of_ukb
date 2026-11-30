@@ -21,6 +21,16 @@ Spending gate (API gate, see memory): nothing here calls the API unless the call
 appended to a jsonl cache with its token usage before anything else happens, so a re-run never
 re-bills. The cache key includes a hash of the prompt, schema, model and effort: changing the
 codebook re-codes, and nothing stale is silently reused.
+
+Codebook versions (2026-11-29). **v2** asks five separate questions per link (used in the
+text? · which sections · what for · feeds a decision? · the verbatim claim) and one per
+document (is it itself a research paper?). It is the only codebook this module sends. **v1**
+(the 2026-11-24 run on the 2026-10-13 pull) asked `location` / `role` / `actionable` /
+`timeliness` / `instrument`; those fields mixed several questions (role held weight, purpose
+and stance in one label), so v1 is kept read-only, its prompt frozen so the cache still
+matches, and its answers are mapped onto the v2 fields (`_from_v1`) for previews until the
+v2 run on the final data. v1's weight (sole / main / one of many) and timeliness are not
+carried over: they were too shaky to analyse. Caches live in ``POLICY_CODING/<version>/``.
 """
 
 from __future__ import annotations
@@ -39,35 +49,33 @@ import pandas as pd
 from utils import data_analysis_04_non_academic_policy_passages as L1
 
 # =============================================================================
-# The codebook
+# The codebook (v2, 2026-11-29): one question per field
 # =============================================================================
-LOCATIONS = {
-    "executive_summary": "summary, key messages, abstract or foreword of the document",
-    "background_burden": "background, context, burden or size of the problem",
-    "evidence_review": "a review or discussion of the evidence (incl. evidence tables in the main text)",
-    "recommendation_decision": "a recommendation, rule, decision, threshold or eligibility criterion, or the text that directly justifies one",
-    "annex_table": "an annex, appendix or supplementary table",
-    "consultation": "a stakeholder consultation comment or submission citing the paper, or the publisher's reply to one",
+CODEBOOK = "v2"
+USES = {
+    "in_text": "the passages show the paper cited in the body of the document (main text, tables, "
+               "annexes or consultation responses)",
     "reference_list_only": "the paper appears only in the reference list; no in-text use is shown",
-    "not_determinable": "the passages do not show where or how the paper is used",
+    "not_determinable": "the passages do not show whether or how the paper is used",
 }
-ROLES = {
-    "sole": "the only evidence given for the claim",
-    "main": "the main evidence among several (cited first, or described at most length)",
-    "one_of_many": "one of several sources given equal weight",
+SECTIONS = {
+    "executive_summary": "summary, key messages, abstract or foreword of the document",
+    "background": "background, context, burden or size of the problem",
+    "evidence_review": "a review or discussion of the evidence (incl. evidence tables in the main text)",
+    "recommendation": "a recommendation, rule, decision, threshold or eligibility criterion, or the "
+                      "text that directly justifies one",
+    "annex_table": "an annex, appendix or supplementary table",
+    "consultation": "a stakeholder consultation comment or submission citing the paper, or the "
+                    "publisher's reply to one",
+}
+PURPOSES = {
+    "finding": "cited for a finding or result, in support of what the document says",
+    "method_data": "cited for a method, a measure, or as a data source, not for a finding",
     "contrary": "cited as evidence against, or in tension with, the document's position",
-    "considered_excluded": "considered and explicitly set aside (e.g. not eligible, not relevant, insufficient quality)",
-    "method_data_source": "cited for a method, a measure, or as a data source, not for a finding",
-    "not_determinable": "the passages do not show the role",
-}
-TIMELINESS = ("yes", "no", "unclear")
-INSTRUMENTS = {
-    "binding_rule": "a law, regulation, standard or other rule with legal force",
-    "guideline_recommendation": "a clinical or public-health guideline or formal recommendation",
-    "evidence_synthesis": "a systematic or evidence review, HTA, or evidence summary",
-    "strategy_plan": "a government or agency strategy, plan or programme",
-    "advisory_briefing": "a briefing, report or position paper that advises without deciding",
-    "research_hosted_as_policy": "a research paper or working paper hosted by a policy organisation",
+    "set_aside": "considered and explicitly set aside (e.g. not eligible, not relevant, "
+                 "insufficient quality)",
+    "unclear": "cited in the text, but the passages do not show what for",
+    "none": "not used in the text (`use` is reference_list_only or not_determinable)",
 }
 
 SYSTEM_PROMPT = f"""You code how a policy document uses research papers it cites. You are given the \
@@ -78,15 +86,103 @@ or, when no marker was found, by keyword overlap ("keyword"), which may be off-t
 
 Code only what the passages show. Do not use outside knowledge of the papers or the document.
 
+For the document, give `research_paper`: true if the document itself is a research article or \
+working paper (for example an author manuscript, or a paper in a working-paper series) rather \
+than a policy document; false otherwise.
+
+For each paper, answer five separate questions:
+1. `use` (one):
+{chr(10).join(f"  - {k}: {v}" for k, v in USES.items())}
+  A passage that is only a reference-list entry (authors, title, journal) shows no in-text use.
+2. `sections`: every part of the document where the paper is used (one or more); an empty list \
+unless `use` is in_text:
+{chr(10).join(f"  - {k}: {v}" for k, v in SECTIONS.items())}
+3. `purpose` (one): what the paper is cited for; "none" unless `use` is in_text:
+{chr(10).join(f"  - {k}: {v}" for k, v in PURPOSES.items())}
+4. `feeds_decision`: true only if the claim the paper supports is used to justify a \
+recommendation, rule, threshold, eligibility criterion or named risk group in this document, \
+wherever the citation itself sits; false unless `use` is in_text.
+5. `claim`: the single sentence (or table row) of the document that shows the citation's use, \
+copied exactly, character for character, from a passage; an empty string unless `use` is in_text.
+
+Never compose or paraphrase a claim; if no sentence in the passages shows the citation's use, \
+code `use` as not_determinable.
+
+Return one entry per paper key given, in the same order."""
+
+_CITATION = {
+    "type": "object",
+    "properties": {
+        "paper": {"type": "string", "description": "the paper key, e.g. P1"},
+        "use": {"type": "string", "enum": list(USES)},
+        "sections": {"type": "array", "items": {"type": "string", "enum": list(SECTIONS)}},
+        "purpose": {"type": "string", "enum": list(PURPOSES)},
+        "feeds_decision": {"type": "boolean"},
+        "claim": {"type": "string"},
+    },
+    "required": ["paper", "use", "sections", "purpose", "feeds_decision", "claim"],
+    "additionalProperties": False,
+}
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "research_paper": {"type": "boolean"},
+        "citations": {"type": "array", "items": _CITATION},
+    },
+    "required": ["research_paper", "citations"],
+    "additionalProperties": False,
+}
+
+# =============================================================================
+# The v1 codebook (2026-11-24 run): frozen, read-only. Do not edit a character: the cache
+# hashes include this prompt, so any change orphans the paid v1 answers.
+# =============================================================================
+V1_LOCATIONS = {
+    "executive_summary": "summary, key messages, abstract or foreword of the document",
+    "background_burden": "background, context, burden or size of the problem",
+    "evidence_review": "a review or discussion of the evidence (incl. evidence tables in the main text)",
+    "recommendation_decision": "a recommendation, rule, decision, threshold or eligibility criterion, or the text that directly justifies one",
+    "annex_table": "an annex, appendix or supplementary table",
+    "consultation": "a stakeholder consultation comment or submission citing the paper, or the publisher's reply to one",
+    "reference_list_only": "the paper appears only in the reference list; no in-text use is shown",
+    "not_determinable": "the passages do not show where or how the paper is used",
+}
+V1_ROLES = {
+    "sole": "the only evidence given for the claim",
+    "main": "the main evidence among several (cited first, or described at most length)",
+    "one_of_many": "one of several sources given equal weight",
+    "contrary": "cited as evidence against, or in tension with, the document's position",
+    "considered_excluded": "considered and explicitly set aside (e.g. not eligible, not relevant, insufficient quality)",
+    "method_data_source": "cited for a method, a measure, or as a data source, not for a finding",
+    "not_determinable": "the passages do not show the role",
+}
+V1_TIMELINESS = ("yes", "no", "unclear")
+V1_INSTRUMENTS = {
+    "binding_rule": "a law, regulation, standard or other rule with legal force",
+    "guideline_recommendation": "a clinical or public-health guideline or formal recommendation",
+    "evidence_synthesis": "a systematic or evidence review, HTA, or evidence summary",
+    "strategy_plan": "a government or agency strategy, plan or programme",
+    "advisory_briefing": "a briefing, report or position paper that advises without deciding",
+    "research_hosted_as_policy": "a research paper or working paper hosted by a policy organisation",
+}
+
+V1_SYSTEM_PROMPT = f"""You code how a policy document uses research papers it cites. You are given the \
+document's title, publisher, year and opening text, and for each cited paper (P1, P2, ...) its \
+title, the reference-list entry where found, and passages of the document around each place the \
+paper is cited. Passages were located by rules ("numbered", "superscript", "author_year" markers), \
+or, when no marker was found, by keyword overlap ("keyword"), which may be off-target.
+
+Code only what the passages show. Do not use outside knowledge of the papers or the document.
+
 For the document, give `instrument`:
-{chr(10).join(f"- {k}: {v}" for k, v in INSTRUMENTS.items())}
+{chr(10).join(f"- {k}: {v}" for k, v in V1_INSTRUMENTS.items())}
 
 For each paper, give:
 - `location`: every place the paper is used (one or more):
-{chr(10).join(f"  - {k}: {v}" for k, v in LOCATIONS.items())}
+{chr(10).join(f"  - {k}: {v}" for k, v in V1_LOCATIONS.items())}
   `reference_list_only` and `not_determinable` are used alone, never with other labels.
 - `role` (one):
-{chr(10).join(f"  - {k}: {v}" for k, v in ROLES.items())}
+{chr(10).join(f"  - {k}: {v}" for k, v in V1_ROLES.items())}
 - `actionable`: true only if the claim the paper supports feeds a recommendation, rule, threshold, \
 eligibility criterion or named risk group in this document.
 - `timeliness`: "yes" if the passages show this paper as the first or only evidence of its kind \
@@ -103,28 +199,52 @@ use not_determinable.
 
 Return one entry per paper key given, in the same order."""
 
-_CITATION = {
+_V1_CITATION = {
     "type": "object",
     "properties": {
         "paper": {"type": "string", "description": "the paper key, e.g. P1"},
-        "location": {"type": "array", "items": {"type": "string", "enum": list(LOCATIONS)}},
-        "role": {"type": "string", "enum": list(ROLES)},
+        "location": {"type": "array", "items": {"type": "string", "enum": list(V1_LOCATIONS)}},
+        "role": {"type": "string", "enum": list(V1_ROLES)},
         "actionable": {"type": "boolean"},
-        "timeliness": {"type": "string", "enum": list(TIMELINESS)},
+        "timeliness": {"type": "string", "enum": list(V1_TIMELINESS)},
         "claim": {"type": "string"},
     },
     "required": ["paper", "location", "role", "actionable", "timeliness", "claim"],
     "additionalProperties": False,
 }
-SCHEMA = {
+V1_SCHEMA = {
     "type": "object",
     "properties": {
-        "instrument": {"type": "string", "enum": list(INSTRUMENTS)},
-        "citations": {"type": "array", "items": _CITATION},
+        "instrument": {"type": "string", "enum": list(V1_INSTRUMENTS)},
+        "citations": {"type": "array", "items": _V1_CITATION},
     },
     "required": ["instrument", "citations"],
     "additionalProperties": False,
 }
+
+#: v1 → v2. Sections are v1's in-text locations, renamed; purpose comes from v1's `role`, whose
+#: weight labels (sole / main / one of many) all become `finding` and are otherwise dropped.
+V1_SECTIONS = {"executive_summary": "executive_summary", "background_burden": "background",
+               "evidence_review": "evidence_review", "recommendation_decision": "recommendation",
+               "annex_table": "annex_table", "consultation": "consultation"}
+V1_PURPOSES = {"sole": "finding", "main": "finding", "one_of_many": "finding",
+               "method_data_source": "method_data", "contrary": "contrary",
+               "considered_excluded": "set_aside", "not_determinable": "unclear"}
+
+
+def _codebook(version: str) -> tuple[str, dict]:
+    """(system prompt, schema) of a codebook version, looked up at call time."""
+    if version == "v2":
+        return SYSTEM_PROMPT, SCHEMA
+    if version == "v1":
+        return V1_SYSTEM_PROMPT, V1_SCHEMA
+    raise ValueError(f"unknown codebook {version!r}")
+
+
+def cache_dir(version: str = CODEBOOK) -> Path:
+    """Where a codebook version's units and caches live: ``POLICY_CODING/<version>/``."""
+    from utils import shared_paths as P
+    return P.POLICY_CODING / version
 
 # =============================================================================
 # Coders and prices
@@ -233,10 +353,11 @@ def render_prompt(unit: dict) -> str:
     return "\n".join(head)
 
 
-def unit_hash(unit: dict, coder: str) -> str:
+def unit_hash(unit: dict, coder: str, codebook: str = CODEBOOK) -> str:
     """Changes whenever anything that determines the answer changes."""
     spec = CODERS[coder]
-    blob = json.dumps([SYSTEM_PROMPT, SCHEMA, spec, render_prompt(unit)], sort_keys=True)
+    system, schema = _codebook(codebook)
+    blob = json.dumps([system, schema, spec, render_prompt(unit)], sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
@@ -389,48 +510,95 @@ def claim_in_passages(claim: str, passages: list[dict], opening: str = "") -> bo
     return bool(c) and any(c in _squash(p["text"]) for p in passages) or (bool(c) and c in _squash(opening))
 
 
-def coded_table(units: list[dict], cache_path: Path, coder: str) -> pd.DataFrame:
-    """One row per (policy_id, paper_id) coded under the units' current hashes, with checks.
+#: The v2 fields every coded row carries (v1 answers are mapped onto them).
+FIELDS = ("use", "sections", "purpose", "feeds_decision", "claim", "used_in_text")
+
+
+def _check_v2(c: dict) -> tuple[dict, list[str]]:
+    """A v2 citation's fields and the consistency checks they fail."""
+    use, secs, purpose = c["use"], sorted(set(c["sections"])), c["purpose"]
+    feeds, claim = bool(c["feeds_decision"]), c["claim"]
+    problems = []
+    if use == "in_text":
+        if not secs:
+            problems.append("sections_missing")
+        if purpose == "none":
+            problems.append("purpose_missing")
+        if not claim.strip():
+            problems.append("claim_missing")
+        if "recommendation" in secs and purpose == "finding" and not feeds:
+            problems.append("decision_inconsistent")
+    elif secs or purpose != "none" or feeds or claim.strip():
+        problems.append("unused_but_coded")
+    return {"use": use, "sections": secs, "purpose": purpose, "feeds_decision": feeds,
+            "claim": claim}, problems
+
+
+def _from_v1(c: dict) -> tuple[dict, list[str]]:
+    """A v1 citation mapped onto the v2 fields, with v1's own consistency checks (renamed to
+    their v2 equivalents). v1's weight and timeliness are dropped."""
+    loc = set(c["location"])
+    problems = []
+    if loc & {"reference_list_only", "not_determinable"}:
+        use = "reference_list_only" if "reference_list_only" in loc else "not_determinable"
+        if len(loc) > 1 or c["claim"].strip():
+            problems.append("unused_but_coded")
+    else:
+        use = "in_text" if loc else "not_determinable"
+        if use == "in_text" and not c["claim"].strip():
+            problems.append("claim_missing")
+    in_text = use == "in_text"
+    secs = sorted(V1_SECTIONS[l] for l in loc if l in V1_SECTIONS) if in_text else []
+    return {"use": use, "sections": secs,
+            "purpose": V1_PURPOSES[c["role"]] if in_text else "none",
+            "feeds_decision": in_text and (bool(c["actionable"]) or "recommendation_decision" in loc),
+            "claim": c["claim"]}, problems
+
+
+def coded_table(units: list[dict], cache_path: Path, coder: str,
+                codebook: str = CODEBOOK) -> pd.DataFrame:
+    """One row per (policy_id, paper_id) coded under the units' current hashes, with checks,
+    in the v2 fields whichever codebook coded it.
 
     `problems` lists every failed check: missing (no answer for the paper), unknown_key,
-    claim_not_verbatim, location_mixed (an exclusive label combined with others), claim_missing
-    (a used citation without a claim) and claim_unexpected (a claim for an unused one)."""
+    claim_not_verbatim (the quoted sentence is not in the passages), claim_missing,
+    sections_missing, purpose_missing (an in-text use without them), unused_but_coded (a
+    citation not used in the text but given sections, a purpose, a decision or a claim) and
+    decision_inconsistent (a finding cited in a recommendation that is said not to feed it)."""
     latest = {}
     for r in read_jsonl(cache_path):
         latest[(r["policy_id"], r["hash"])] = r
+    parse = _check_v2 if codebook == "v2" else _from_v1
     rows = []
     for u in units:
-        rec = latest.get((u["policy_id"], unit_hash(u, coder)))
+        rec = latest.get((u["policy_id"], unit_hash(u, coder, codebook)))
         if rec is None:
             continue
+        payload = rec["payload"]
+        research = (payload.get("research_paper") if codebook == "v2"
+                    else payload.get("instrument") == "research_hosted_as_policy")
         by_key = {}
-        for c in rec["payload"].get("citations", []):
+        for c in payload.get("citations", []):
             by_key.setdefault(c.get("paper"), c)
         known = {p["key"] for p in u["papers"]}
         unknown = sorted(k for k in by_key if k not in known)
         for p in u["papers"]:
             c = by_key.get(p["key"])
             row = {"policy_id": u["policy_id"], "paper_id": p["paper_id"], "coder": coder,
-                   "served_by": rec.get("served_by"), "instrument": rec["payload"].get("instrument"),
-                   "layer1_method": p["method"], "problems": []}
+                   "codebook": codebook, "served_by": rec.get("served_by"),
+                   "research_paper": bool(research), "layer1_method": p["method"], "problems": []}
             if unknown:
                 row["problems"].append("unknown_key")
             if c is None:
                 row["problems"].append("missing")
                 rows.append(row)
                 continue
-            loc = sorted(set(c["location"]))
-            unused = bool(set(loc) & {"reference_list_only", "not_determinable"})
-            if unused and len(loc) > 1:
-                row["problems"].append("location_mixed")
-            if not unused and not c["claim"].strip():
-                row["problems"].append("claim_missing")
-            if unused and c["claim"].strip():
-                row["problems"].append("claim_unexpected")
-            if c["claim"].strip() and not claim_in_passages(c["claim"], p["passages"], u["opening"]):
+            fields, problems = parse(c)
+            row["problems"] += problems
+            if fields["claim"].strip() and not claim_in_passages(fields["claim"], p["passages"],
+                                                                 u["opening"]):
                 row["problems"].append("claim_not_verbatim")
-            row.update(location=loc, role=c["role"], actionable=bool(c["actionable"]),
-                       timeliness=c["timeliness"], claim=c["claim"], used_in_text=not unused,
+            row.update(fields, used_in_text=fields["use"] == "in_text",
                        weak_route=p["method"] in ("keyword", "none"))
             rows.append(row)
     frame = pd.DataFrame(rows)
@@ -441,17 +609,17 @@ def coded_table(units: list[dict], cache_path: Path, coder: str) -> pd.DataFrame
 
 def analysable(coded: pd.DataFrame) -> pd.DataFrame:
     """The table the analysis counts: a link that fails any check is not trusted, so it is
-    demoted to `not_determinable` (location and role), not used in text, not actionable. The
-    model's own labels stay in `raw_*` columns for audit. The pilot showed why: both failures
-    were real errors (a claim composed from a reference entry; a guessed location)."""
+    demoted to not determinable (no sections, no purpose, no decision). The model's own
+    labels stay in `raw_*` columns for audit. The pilot showed why: both failures were real
+    errors (a claim composed from a reference entry; a guessed location)."""
     out = coded.copy()
     bad = ~out["ok"]
-    for col in ("location", "role", "actionable", "used_in_text"):
+    for col in ("use", "sections", "purpose", "feeds_decision", "used_in_text"):
         out["raw_" + col] = out[col]
-    out.loc[bad, "location"] = pd.Series([["not_determinable"]] * int(bad.sum()), index=out.index[bad],
-                                         dtype=object)
-    out.loc[bad, "role"] = "not_determinable"
-    out.loc[bad, ["actionable", "used_in_text"]] = False
+    out.loc[bad, "use"] = "not_determinable"
+    out.loc[bad, "sections"] = pd.Series([[]] * int(bad.sum()), index=out.index[bad], dtype=object)
+    out.loc[bad, "purpose"] = "none"
+    out.loc[bad, ["feeds_decision", "used_in_text"]] = False
     return out
 
 
@@ -500,10 +668,13 @@ def cohen_kappa(a, b) -> float:
 
 
 def agreement(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
-    """Per field: links compared, raw agreement and kappa. Location (multi-label) is compared
-    per label (present / absent) and as the mean Jaccard overlap; instrument per document."""
+    """Per field: links compared, raw agreement and kappa. `use`, `used_in_text` and
+    `feeds_decision` on every link both coders answered; sections (multi-label: each label as
+    present / absent, plus the mean Jaccard overlap) and purpose only on links both coded as
+    used in the text; `research_paper` per document."""
     keys = ["policy_id", "paper_id"]
-    m = first.dropna(subset=["role"]).merge(second.dropna(subset=["role"]), on=keys, suffixes=("_1", "_2"))
+    m = first.dropna(subset=["use"]).merge(second.dropna(subset=["use"]), on=keys, suffixes=("_1", "_2"))
+    both = m.loc[m["used_in_text_1"].astype(bool) & m["used_in_text_2"].astype(bool)]
     rows = []
 
     def add(field, a, b):
@@ -512,16 +683,18 @@ def agreement(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
                      "agreement": (sum(x == y for x, y in zip(a, b)) / len(a)) if a else float("nan"),
                      "kappa": cohen_kappa(a, b)})
 
-    for f in ("role", "actionable", "timeliness", "used_in_text"):
+    for f in ("use", "used_in_text", "feeds_decision"):
         add(f, m[f + "_1"], m[f + "_2"])
-    for label in LOCATIONS:
-        add(f"location: {label}", m["location_1"].map(lambda v: label in v),
-            m["location_2"].map(lambda v: label in v))
-    jac = [len(set(x) & set(y)) / len(set(x) | set(y)) for x, y in zip(m["location_1"], m["location_2"])]
-    rows.append({"field": "location (mean Jaccard)", "n": len(jac),
+    for label in SECTIONS:
+        add(f"section: {label}", both["sections_1"].map(lambda v: label in v),
+            both["sections_2"].map(lambda v: label in v))
+    jac = [len(set(x) & set(y)) / len(set(x) | set(y)) if (set(x) | set(y)) else 1.0
+           for x, y in zip(both["sections_1"], both["sections_2"])]
+    rows.append({"field": "sections (mean Jaccard)", "n": len(jac),
                  "agreement": sum(jac) / len(jac) if jac else float("nan"), "kappa": float("nan")})
+    add("purpose", both["purpose_1"], both["purpose_2"])
     d = m.drop_duplicates("policy_id")
-    add("instrument (per document)", d["instrument_1"], d["instrument_2"])
+    add("research_paper (per document)", d["research_paper_1"], d["research_paper_2"])
     return pd.DataFrame(rows)
 
 
@@ -540,10 +713,12 @@ def main(argv=None) -> None:
     ap.add_argument("--workers", type=int, default=4)
     args = ap.parse_args(argv)
 
-    units = read_jsonl(P.POLICY_CODING / ("units_sample.jsonl" if args.sample else "units.jsonl"))
+    folder = cache_dir(CODEBOOK)                 # only the current codebook is ever sent
+    units = read_jsonl(folder / ("units_sample.jsonl" if args.sample else "units.jsonl"))
     if not units:
-        raise SystemExit("No units: run the notebook's E5 cell first (it writes units*.jsonl).")
-    cache = P.POLICY_CODING / f"{args.coder}.jsonl"
+        raise SystemExit(f"No units in {folder}: run the notebook's E5 cell first "
+                         "(it writes units*.jsonl).")
+    cache = folder / f"{args.coder}.jsonl"
     print(estimate_cost(units, args.coder))
     status = code_units(units, args.coder, cache, allow_api=args.allow_api,
                         workers=args.workers, limit=args.limit)

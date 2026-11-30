@@ -57,11 +57,20 @@ def _wide(path: Path) -> Path:
 
 class StageSelectionTests(unittest.TestCase):
     def test_order_from_and_only(self):
-        # 09 (policy full texts) runs straight after 01, whose policy block it reads.
-        self.assertEqual([s.id for s in runner.select_stages()], ["01", "09", "05", "06", "07", "08"])
-        self.assertEqual([s.id for s in runner.select_stages(start="06")], ["06", "07", "08"])
+        # 10 collects before anything is pulled; 09 (policy full texts) runs straight after
+        # 01, whose policy block it reads; 11 links versions once 05/06/07 have written.
+        self.assertEqual([s.id for s in runner.select_stages()],
+                         ["10", "01", "09", "05", "06", "07", "11", "12", "08"])
+        self.assertEqual([s.id for s in runner.select_stages(start="06")], ["06", "07", "11", "12", "08"])
         self.assertEqual([s.id for s in runner.select_stages(only=["07", "05"])], ["05", "07"])
         self.assertEqual(runner.select_stages(only=["09"])[0].needs, ())
+
+    def test_linking_comes_after_every_per_record_stage(self):
+        ids = [s.id for s in runner.STAGES]
+        self.assertEqual(ids[0], "10")
+        self.assertTrue(all(ids.index("11") > ids.index(x) for x in ("01", "05", "06", "07")))
+        # the publication filter (D61) judges works, so it runs straight after linking
+        self.assertEqual(ids.index("12"), ids.index("11") + 1)
 
     def test_upstream_and_unknown_stages_are_refused(self):
         for upstream in ("00", "02", "03", "04"):

@@ -38,7 +38,7 @@ from . import data_analysis_03_academic_impact_analysis as AI
 from . import shared_name_gender as NG
 from . import shared_paths as P
 from .shared_for import add_for_columns
-from .shared_showcase import load_showcase, parse_dictcol, parse_listcol
+from .shared_showcase import analysis_unit, load_showcase, parse_dictcol, parse_listcol
 from .shared_analysis_window import (
     ANALYSIS_START_DATE, ANALYSIS_START_YEAR, ANALYSIS_END_DATE, ANALYSIS_END_YEAR,
     filter_analysis_window,
@@ -164,11 +164,14 @@ class HeadlineImpactTables:
 def load_author_papers(
     first_year: int = FIRST_YEAR,
     last_complete_year: int = LAST_COMPLETE_YEAR,
+    unit: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Load Showcase+ and return ``(source_snapshot, complete_year_papers)``.
 
     The first frame retains provisional/future years for audit. The second is the
-    canonical analytical cohort and has parsed FOR L2/L4 lists attached.
+    canonical analytical cohort and has parsed FOR L2/L4 lists attached. Both are in the
+    unit of analysis (papers unless set otherwise), so an author's preprint and paper of
+    one study count as one paper, with the canonical record's author list.
     """
     source = load_showcase(
         path=P.SHOWCASE_PLUS,
@@ -180,6 +183,7 @@ def load_author_papers(
             "research_org_countries",
             "category_for_2020",
         ],
+        unit=analysis_unit(unit),
     )
     if source["id"].isna().any() or source["id"].duplicated().any():
         raise ValueError("Showcase+ must contain one non-missing row per publication ID")

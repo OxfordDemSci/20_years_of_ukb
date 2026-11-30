@@ -1,109 +1,22 @@
-# BMRC UKB full-text matching runbook
+# 03 — Dimensions API search for UK Biobank name variants (upstream)
 
-## 1. Copy files to BMRC path
+`BMRC_stage1_string_match_API.py` searches the full text of Dimensions publications, per
+year 2013–2025, for 11 UK Biobank name variants (no acronym-only terms), keeping records
+that have an abstract. Its de-duplicated output (`matched_ukb_full_api_with_abstract_1.csv`:
+id, title, abstract, year) is the input of `04_llm_tagging`, whose combined labels are
+`P.LLM_LABELS` (`data/validation/three_model_combined_labels.csv.gz`). Data-creation stage
+10 accepts the three-model TRUE agreement (3/3) and unions it with the showcase list.
 
-```bash
-mkdir -p /well/mills/projects/scientometric/data_copy_script/logs
-mkdir -p /well/mills/projects/scientometric/data_copy_script/ukb_term_year_cache_no_acronym
-
-cp BMRC_stage1_api_no_acronym.py /well/mills/projects/scientometric/data_copy_script/
-cp BMRC_stage2_local_no_acronym.py /well/mills/projects/scientometric/data_copy_script/
-```
-
-## 2. Load environment
-
-```bash
-module load Miniforge3
-PYTHON=/well/mills/projects/scientometric/venvs/dedup_env/bin/python
-
-$PYTHON --version
-$PYTHON -m pip install --upgrade pip
-$PYTHON -m pip install dimcli pyarrow fastparquet tqdm pandas
-```
-
-## 3. Syntax check
+The former stage 2 (`BMRC_stage2_local_parquet_match.py`, keep only hits present in the
+BMRC corpus copy) and the BMRC de-duplication (`02_deduplication`) are retired (D58): stage
+2 could only drop API hits, and de-duplication is replaced by version linking in stage 11,
+which links records into works and never deletes one. Both remain in git history.
 
 ```bash
-$PYTHON -m py_compile /well/mills/projects/scientometric/data_copy_script/BMRC_stage1_string_match_API.py
-$PYTHON -m py_compile /well/mills/projects/scientometric/data_copy_script/BMRC_stage2_local_parquet_match.py
+DIMENSIONS_API_KEY=... UKB_SEARCH_OUTPUT_DIR=/path/to/out \
+    python src/data_creation/03_candidate_string_matching/BMRC_stage1_string_match_API.py
 ```
 
-## 4. Create Stage 1 sbatch
-
-```bash
-cat > /well/mills/projects/scientometric/data_copy_script/run_BMRC_stage1_api_no_acronym.sbatch <<'EOF'
-#!/bin/bash
-#SBATCH -J ukb_api_noacr
-#SBATCH -c 4
-#SBATCH --mem=32G
-#SBATCH --time=1-06:00:00
-#SBATCH -o /well/mills/projects/scientometric/data_copy_script/logs/ukb_api_noacr_%j.out
-#SBATCH -e /well/mills/projects/scientometric/data_copy_script/logs/ukb_api_noacr_%j.err
-
-set -euo pipefail
-module load Miniforge3 || true
-PYTHON=/well/mills/projects/scientometric/venvs/dedup_env/bin/python
-
-$PYTHON --version
-$PYTHON /well/mills/projects/scientometric/data_copy_script/BMRC_stage1_api_no_acronym.py
-EOF
-```
-
-## 5. Create Stage 2 sbatch
-
-```bash
-cat > /well/mills/projects/scientometric/data_copy_script/run_BMRC_stage2_local_no_acronym.sbatch <<'EOF'
-#!/bin/bash
-#SBATCH -J ukb_loc_noacr
-#SBATCH -c 8
-#SBATCH --mem=64G
-#SBATCH --time=1-06:00:00
-#SBATCH -o /well/mills/projects/scientometric/data_copy_script/logs/ukb_loc_noacr_%j.out
-#SBATCH -e /well/mills/projects/scientometric/data_copy_script/logs/ukb_loc_noacr_%j.err
-
-set -euo pipefail
-module load Miniforge3 || true
-PYTHON=/well/mills/projects/scientometric/venvs/dedup_env/bin/python
-export MAX_WORKERS=8
-
-$PYTHON --version
-$PYTHON /well/mills/projects/scientometric/data_copy_script/BMRC_stage2_local_no_acronym.py
-EOF
-```
-
-## 6. Submit chained jobs
-
-```bash
-jid1=$(sbatch --parsable /well/mills/projects/scientometric/data_copy_script/run_BMRC_stage1_api_no_acronym.sbatch)
-jid2=$(sbatch --parsable --dependency=afterok:$jid1 /well/mills/projects/scientometric/data_copy_script/run_BMRC_stage2_local_no_acronym.sbatch)
-
-echo "Stage1 job: $jid1"
-echo "Stage2 job: $jid2"
-```
-
-## 7. Monitor
-
-```bash
-squeue -u $USER
-tail -f /well/mills/projects/scientometric/data_copy_script/logs/ukb_api_noacr_${jid1}.out
-tail -f /well/mills/projects/scientometric/data_copy_script/logs/ukb_loc_noacr_${jid2}.out
-```
-
-## 8. Check outputs
-
-```bash
-ls -lh /well/mills/projects/scientometric/data_copy_script/matched_ukb_full_api_raw_1.csv
-ls -lh /well/mills/projects/scientometric/data_copy_script/matched_ukb_full_api_with_abstract_1.csv
-ls -lh /well/mills/projects/scientometric/data_copy_script/matched_ukb_full_1.csv
-
-$PYTHON - <<'EOF'
-import pandas as pd
-for p in [
-    "/well/mills/projects/scientometric/data_copy_script/matched_ukb_full_api_raw_1.csv",
-    "/well/mills/projects/scientometric/data_copy_script/matched_ukb_full_api_with_abstract_1.csv",
-    "/well/mills/projects/scientometric/data_copy_script/matched_ukb_full_1.csv",
-]:
-    df = pd.read_csv(p)
-    print(p, len(df), df["id"].nunique() if "id" in df.columns else "no id")
-EOF
-```
+The script still runs where it was written (BMRC, `module load Miniforge3`, a venv with
+`dimcli pandas`), but it needs only the API, not the cluster. A term-year cache under
+`$UKB_SEARCH_OUTPUT_DIR/ukb_term_year_cache_no_acronym/` makes a rerun resume.
