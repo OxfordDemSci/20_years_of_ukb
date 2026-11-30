@@ -177,6 +177,7 @@ class StageTests(unittest.TestCase):
             build = Path(tmp) / "build"
             result = subprocess.run([sys.executable, str(STAGE), "--corpus", str(path), "--build-dir", str(build),
                                      "--counts-dir", str(Path(tmp) / "counts"), "--no-retraction-watch",
+                                     "--research-counts-dir", str(Path(tmp) / "research"),
                                      "--overrides", str(Path(tmp) / "no_overrides.csv"), *extra],
                                     capture_output=True, text=True)
             report = pd.read_csv(build / "publication_filter_report.csv") if (build / "publication_filter_report.csv").is_file() else None
