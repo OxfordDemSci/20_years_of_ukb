@@ -197,6 +197,23 @@ def resolve_counts_dir(default) -> Path:
     return Path(os.environ.get("UKB_FOR_COUNTS_DIR", default)).expanduser()
 
 
+def citation_basis() -> str:
+    """How 03 scores a UK Biobank paper's citations (A4 option A): `own` by default — the
+    canonical record's own times_cited, the unit the field baselines count (one Dimensions
+    record per version) — or `union` (UKB_CITATIONS=union), its work's distinct citing
+    publications across versions (D60), the sensitivity."""
+    from .shared_showcase import citation_basis as basis
+    return basis(default="own")
+
+
+def variant_dir(path) -> Path:
+    """Where 03 writes: the headline (own citations) keeps its directories; the
+    union-citation sensitivity writes beside them under `<name>_union_citations`, so the
+    two runs can be compared and neither overwrites the other."""
+    path = Path(path)
+    return path if citation_basis() == "own" else path.with_name(f"{path.name}_union_citations")
+
+
 def require_author_impact_window(table_dir, year_min=ANALYSIS_START_YEAR,
                                 year_max=ANALYSIS_END_YEAR) -> None:
     """Reject retained author aggregates calculated for a different study cohort."""
@@ -224,7 +241,9 @@ def unit_prefix(prefix: str, arm: str) -> str:
     so that no `<prefix>.*ukbb*` glob can ever pick them up beside the record level."""
     from .shared_showcase import unit_base
     base = unit_base()
-    return f"{prefix}_{base}" if arm == "ukbb" and base != "records" else prefix
+    if arm != "ukbb" or base == "records":
+        return prefix
+    return f"{prefix}_{base}" + ("_own" if citation_basis() == "own" else "")
 
 
 def arm_files(counts_dir, col_type: str, arm: str, prefix: str = "counts") -> List:
@@ -335,9 +354,9 @@ def load_side_table(counts_dir, col_type, arm, prefix, keys, year_min, year_max)
 def unit_records(counts_dir: Path, records: list) -> list:
     """The cached per-paper records in the unit of analysis. Under papers (the default),
     preprints or works: only that unit's canonical records (`ukbb_<unit>_ids.txt`, by
-    corpus id or the live id 07 remapped it to), each carrying its WORK's distinct citing
-    publications as `times_cited` where stage 11 pulled them (`work_times_cited.csv`) —
-    the citation headline of D60."""
+    corpus id or the live id 07 remapped it to). Under UKB_CITATIONS=union each carries
+    its WORK's distinct citing publications as `times_cited` where stage 11 pulled them
+    (`work_times_cited.csv`, D60); by default (`own`, A4) it keeps its own count."""
     from .shared_showcase import unit_base
     base = unit_base()
     if base == "records":
@@ -353,7 +372,7 @@ def unit_records(counts_dir: Path, records: list) -> list:
         r = pd.read_csv(counts_dir / "id_remap.csv", dtype=str)
         remap = dict(zip(r["live_id"], r["corpus_id"]))
     union = {}
-    if (counts_dir / "work_times_cited.csv").is_file():
+    if citation_basis() == "union" and (counts_dir / "work_times_cited.csv").is_file():
         u = pd.read_csv(counts_dir / "work_times_cited.csv", dtype={"id": str})
         union = dict(zip(u["id"], u["times_cited_union"]))
     out = []

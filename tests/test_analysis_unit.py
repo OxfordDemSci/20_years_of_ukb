@@ -140,6 +140,17 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(len(raw), 5)                                   # no unit: every row
         self.assertEqual(mapping["pub.5"], "pub.3")
 
+    def test_works_carry_the_union_unless_own_citations_are_asked_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.parquet"
+            corpus().to_parquet(path, index=False)
+            with patch.dict(os.environ, {}, clear=True):          # corpus reads: union (D60)
+                union = S.load_showcase(columns=["id", "times_cited"], path=path, unit="works")
+            with patch.dict(os.environ, {"UKB_CITATIONS": "own"}):
+                own = S.load_showcase(columns=["id", "times_cited"], path=path, unit="works")
+        self.assertEqual(dict(zip(union["id"], union["times_cited"])), {"pub.2": 12, "pub.3": 7, "pub.4": 1})
+        self.assertEqual(dict(zip(own["id"], own["times_cited"])), {"pub.2": 10, "pub.3": 7, "pub.4": 1})
+
     def test_an_artefact_citing_a_preprint_counts_for_its_work(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "c.parquet"
@@ -162,19 +173,26 @@ class AcademicArmTests(unittest.TestCase):
             for name in ("counts.for.ukbb.parquet", "counts_works.for.ukbb.parquet",
                          "counts_papers.for.ukbb.parquet", "counts_preprints.for.ukbb.parquet",
                          "counts_papers_unfiltered.for.ukbb.parquet",
+                         "counts_papers_own.for.ukbb.parquet",
+                         "counts_preprints_own.for.ukbb.parquet",
+                         "counts_papers_unfiltered_own.for.ukbb.parquet",
                          "counts.for.background.parquet"):
                 (d / name).write_bytes(b"")
             with patch.dict(os.environ, {"UKB_ANALYSIS_UNIT": "records"}):
                 self.assertEqual([p.name for p in AI.arm_files(d, "for", "ukbb")], ["counts.for.ukbb.parquet"])
-            with patch.dict(os.environ, {"UKB_ANALYSIS_UNIT": "preprints"}):
-                self.assertEqual([p.name for p in AI.arm_files(d, "for", "ukbb")], ["counts_preprints.for.ukbb.parquet"])
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, {"UKB_ANALYSIS_UNIT": "preprints"}, clear=True):
+                self.assertEqual([p.name for p in AI.arm_files(d, "for", "ukbb")], ["counts_preprints_own.for.ukbb.parquet"])
+            with patch.dict(os.environ, {}, clear=True):          # own citations by default (A4)
+                self.assertEqual([p.name for p in AI.arm_files(d, "for", "ukbb")], ["counts_papers_own.for.ukbb.parquet"])
+                self.assertEqual([p.name for p in AI.arm_files(d, "for", "background")],
+                                 ["counts.for.background.parquet"])
+            with patch.dict(os.environ, {"UKB_CITATIONS": "union"}, clear=True):
                 self.assertEqual([p.name for p in AI.arm_files(d, "for", "ukbb")], ["counts_papers.for.ukbb.parquet"])
                 self.assertEqual([p.name for p in AI.arm_files(d, "for", "background")],
                                  ["counts.for.background.parquet"])
             with patch.dict(os.environ, {"UKB_PUBLICATION_FILTER": "off"}, clear=True):
                 self.assertEqual([p.name for p in AI.arm_files(d, "for", "ukbb")],
-                                 ["counts_papers_unfiltered.for.ukbb.parquet"])
+                                 ["counts_papers_unfiltered_own.for.ukbb.parquet"])
 
     def test_works_records_are_canonical_and_carry_the_work_union(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -186,12 +204,26 @@ class AcademicArmTests(unittest.TestCase):
                 .to_csv(d / "id_remap.csv", index=False)
             records = [{"id": "pub.1", "times_cited": 3}, {"id": "pub.2", "times_cited": 10},
                        {"id": "pub.33", "times_cited": 7}]
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, {"UKB_CITATIONS": "union"}, clear=True):
                 out = AI.unit_records(d, records)
+            with patch.dict(os.environ, {}, clear=True):
+                own = AI.unit_records(d, records)
             with patch.dict(os.environ, {"UKB_ANALYSIS_UNIT": "records"}):
                 same = AI.unit_records(d, records)
         self.assertEqual(out, [{"id": "pub.2", "times_cited": 12}, {"id": "pub.33", "times_cited": 7}])
+        self.assertEqual(own, [{"id": "pub.2", "times_cited": 10}, {"id": "pub.33", "times_cited": 7}])
         self.assertIs(same, records)
+
+    def test_the_union_sensitivity_writes_beside_the_headline(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(AI.citation_basis(), "own")
+            self.assertEqual(AI.variant_dir(Path("out/03_academic_impact")), Path("out/03_academic_impact"))
+        with patch.dict(os.environ, {"UKB_CITATIONS": "union"}):
+            self.assertEqual(AI.variant_dir(Path("out/03_academic_impact")),
+                             Path("out/03_academic_impact_union_citations"))
+        with patch.dict(os.environ, {"UKB_CITATIONS": "both"}):
+            with self.assertRaises(ValueError):
+                AI.citation_basis()
 
 
 if __name__ == "__main__":

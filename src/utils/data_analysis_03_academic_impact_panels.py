@@ -281,7 +281,7 @@ def _author_arm(say) -> dict:
     62 MB and 266k rows; six columns of it answer everything the cohort panel asks, so it
     is read six columns wide rather than twenty-four.
     """
-    table_dir = P.OUTPUT_TABLES / "03_academic_impact"
+    table_dir = AI.variant_dir(P.OUTPUT_TABLES / "03_academic_impact")
     paper_csv = table_dir / "author_paper_fractional_credit_table.csv"
     summary_csv = table_dir / "author_summary_with_impact_metrics.csv"
     missing = [p.name for p in (paper_csv, summary_csv) if not p.exists()]

@@ -1312,11 +1312,15 @@ def _draw_country_basis_agreement(ax, core: A.CoreTables, style):
         "Lithuania": ((0.24, 0.52), -0.24),
         "Turkey": ((0.45, 0.75), -0.32),
     }
-    for row in outliers.itertuples(index=False):
+    # Tuned positions for the outliers seen so far; a country that becomes an outlier on
+    # newer data takes the first slot no labelled country is using (check it by eye).
+    labels = [_short_label(r.country or r.iso3, 18) for r in outliers.itertuples(index=False)]
+    free = iter([slot for name, slot in label_layout.items()
+                 if name not in labels])
+    for row, country_label in zip(outliers.itertuples(index=False), labels):
         x_value = getattr(row, x_col)
         y_value = getattr(row, y_col)
-        country_label = _short_label(row.country or row.iso3, 18)
-        text_position, curvature = label_layout[country_label]
+        text_position, curvature = label_layout.get(country_label) or next(free)
         ax.annotate(
             f"{country_label}  {int(x_value):,} / {int(y_value):,}",
             (x_value, y_value),

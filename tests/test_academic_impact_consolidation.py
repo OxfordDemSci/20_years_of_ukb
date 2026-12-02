@@ -25,7 +25,10 @@ class AcademicImpactConsolidationTests(unittest.TestCase):
         cls.cells = {c["id"]: c for c in cls.notebook["cells"]}
 
     def test_only_one_academic_impact_notebook_is_active(self):
-        self.assertEqual(sorted(p.name for p in NOTEBOOK_DIR.glob("03*.ipynb")), [NOTEBOOK.name])
+        # Besides the A4 union-citation sensitivity copy, which
+        # test_academic_impact_citation_copy keeps identical to the main notebook.
+        self.assertEqual(sorted(p.name for p in NOTEBOOK_DIR.glob("03*.ipynb")),
+                         [NOTEBOOK.name, "03_academic_impact_union_citations.ipynb"])
 
     def test_archived_sources_and_deduplication_are_accounted_for(self):
         provenance = self.notebook["metadata"]["ukb_consolidation"]
