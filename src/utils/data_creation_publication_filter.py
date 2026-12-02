@@ -263,8 +263,10 @@ def unit_counts(units: dict[str, list[str]], union: dict, out: Path, log=print) 
     ukbb_<unit>_ids.txt and counts_<unit>/totals_<unit>.<category>.ukbb.parquet for every
     category 07 counted, plus work_times_cited.csv — each canonical record scored on its
     work's distinct citing publications where they were pulled (else its own times_cited).
-    The record-level files are untouched: the background is the whole database minus EVERY
-    UK Biobank record."""
+    The same tables scored on each canonical record's OWN times_cited go to
+    counts_<unit>_own / totals_<unit>_own (A4 option A, 03's headline; the union files are
+    its sensitivity — `UKB_CITATIONS` picks). The record-level files are untouched: the
+    background is the whole database minus EVERY UK Biobank record."""
     from utils import shared_paths as P
 
     records_path = out / "api_ukbb_records.json"
@@ -291,20 +293,20 @@ def unit_counts(units: dict[str, list[str]], union: dict, out: Path, log=print) 
     codes = API.load_codes(P.ROOT / API.DEFAULT_CODES_CSV)
     for unit, ids in units.items():
         keep = set(ids)
-        records = []
-        for r in cached:
-            corpus_id = to_corpus.get(r.get("id"), r.get("id"))
-            if corpus_id in keep:
-                value = union.get(corpus_id)
-                records.append({**r, "times_cited": int(value)} if value is not None and value == value else r)
-        for path in sorted(out.glob("counts.*.ukbb.parquet")):
-            category = path.name.split(".")[1]
-            counts, totals = API.ukbb_counts(records, out, codes, category,
-                                             API.ANALYSIS_START_YEAR, API.DEFAULT_YEAR_MAX)
-            counts.to_parquet(out / f"counts_{unit}.{category}.ukbb.parquet", index=False)
-            totals.to_parquet(out / f"totals_{unit}.{category}.ukbb.parquet", index=False)
-            written += [f"counts_{unit}.{category}.ukbb.parquet", f"totals_{unit}.{category}.ukbb.parquet"]
-        log(f"  UK Biobank arm, {unit}: {len(records):,} canonical records")
+        own = [r for r in cached if to_corpus.get(r.get("id"), r.get("id")) in keep]
+        combined = []
+        for r in own:
+            value = union.get(to_corpus.get(r.get("id"), r.get("id")))
+            combined.append({**r, "times_cited": int(value)} if value is not None and value == value else r)
+        for name, records in ((unit, combined), (f"{unit}_own", own)):
+            for path in sorted(out.glob("counts.*.ukbb.parquet")):
+                category = path.name.split(".")[1]
+                counts, totals = API.ukbb_counts(records, out, codes, category,
+                                                 API.ANALYSIS_START_YEAR, API.DEFAULT_YEAR_MAX)
+                counts.to_parquet(out / f"counts_{name}.{category}.ukbb.parquet", index=False)
+                totals.to_parquet(out / f"totals_{name}.{category}.ukbb.parquet", index=False)
+                written += [f"counts_{name}.{category}.ukbb.parquet", f"totals_{name}.{category}.ukbb.parquet"]
+        log(f"  UK Biobank arm, {unit}: {len(own):,} canonical records (work-union and own citations)")
     return written
 
 

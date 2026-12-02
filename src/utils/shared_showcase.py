@@ -385,6 +385,10 @@ DEFAULT_ANALYSIS_UNIT = "papers"
 PAPER_UNITS = ("papers", "papers_first_version")
 UNIT_ENV = "UKB_ANALYSIS_UNIT"
 PUBLICATION_FILTER_ENV = "UKB_PUBLICATION_FILTER"
+#: Which citation count a paper carries (A4): `union`, its work's distinct citing
+#: publications across versions (D60), or `own`, the canonical record's own times_cited.
+CITATIONS_ENV = "UKB_CITATIONS"
+CITATION_BASES = ("own", "union")
 LINK_ENDPOINTS = ("clinical_trials", "patents", "policy_documents", "grants", "datasets")
 _LINK_META = ("linked_ids", "n_links", "n_records")
 
@@ -405,6 +409,18 @@ def publication_filter() -> bool:
     import os
 
     return os.environ.get(PUBLICATION_FILTER_ENV, "on").strip().lower() not in {"off", "0", "false", "no"}
+
+
+def citation_basis(default: str = "union") -> str:
+    """`own` or `union`, from UKB_CITATIONS, else `default`. Corpus reads default to the
+    work union (D60); 03's field comparison defaults to `own` (A4 option A), because the
+    field baselines it divides by count one Dimensions record per version."""
+    import os
+
+    value = os.environ.get(CITATIONS_ENV, "").strip().lower() or default
+    if value not in CITATION_BASES:
+        raise ValueError(f"{CITATIONS_ENV}={value!r}: expected one of {CITATION_BASES}")
+    return value
 
 
 def _filtered_works(frame: pd.DataFrame, unit: str) -> pd.Series:
@@ -517,7 +533,8 @@ def apply_unit(frame: pd.DataFrame, unit: Optional[str] = None) -> pd.DataFrame:
         for e in LINK_ENDPOINTS:
             if f"work__{e}__linked_ids" in frame and f"{e}__linked_ids" in frame:
                 _rebuild_block(frame, canonical, e)
-        if "work__times_cited_union" in frame and "times_cited" in frame:
+        if ("work__times_cited_union" in frame and "times_cited" in frame
+                and citation_basis() == "union"):
             union = pd.to_numeric(frame["work__times_cited_union"], errors="coerce")
             frame.attrs["times_cited_from_work_union"] = int(union[canonical].notna().sum())
             frame["times_cited"] = union.where(union.notna(), frame["times_cited"])

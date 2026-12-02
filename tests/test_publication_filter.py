@@ -185,6 +185,28 @@ class StageTests(unittest.TestCase):
             papers = ids.read_text().split() if ids.is_file() else None
         return result, report, papers
 
+    def test_unit_counts_score_the_union_and_each_records_own_citations(self):
+        from unittest.mock import patch
+        from utils import data_analysis_03_academic_impact_dimensions_api as API
+
+        def fake_counts(records, out, codes, category, year_min, year_max):
+            frame = pd.DataFrame({"cit": [sum(r["times_cited"] for r in records)]})
+            return frame, frame
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "api_ukbb_records.json").write_text(json.dumps(
+                [{"id": "pub.2", "times_cited": 10}, {"id": "pub.3", "times_cited": 7},
+                 {"id": "pub.1", "times_cited": 3}]))
+            pd.DataFrame({"x": [0]}).to_parquet(out / "counts.for.ukbb.parquet")
+            with patch.object(API, "ukbb_counts", fake_counts), patch.object(API, "load_codes", lambda p: {}):
+                written = F.unit_counts({"papers": ["pub.2", "pub.3"]}, {"pub.2": 12, "pub.3": None},
+                                        out, log=lambda m: None)
+            union = pd.read_parquet(out / "counts_papers.for.ukbb.parquet")["cit"].item()
+            own = pd.read_parquet(out / "counts_papers_own.for.ukbb.parquet")["cit"].item()
+        self.assertEqual((union, own), (19, 17))
+        self.assertIn("totals_papers_own.for.ukbb.parquet", written)
+
     def test_writes_only_pub_columns_and_the_unit_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "c.parquet"
