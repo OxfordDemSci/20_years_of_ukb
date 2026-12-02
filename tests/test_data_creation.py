@@ -268,6 +268,54 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual((self.owned_dir / "a.csv").read_text(), "alt")
         self.assertTrue((snapshot / "altmetric" / "a.csv").exists())   # copied, not moved
 
+    def _collab_ctx(self, snapshot=None):
+        return runner.Context(run_dir=self.data, snapshot=snapshot, offline=False,
+                              publications=None, allow_classification=True)
+
+    def _archived_cache(self, snapshot_name: str, text: str, mtime: float) -> Path:
+        cache = self.collab_cache
+        path = self.data / "archive" / snapshot_name / cache.relative_to(self.data)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        os.utime(path, (mtime, mtime))
+        return path
+
+    @property
+    def collab_cache(self) -> Path:
+        return self.data / "analysis" / "collaboration" / "cache.jsonl"
+
+    def test_collab_cache_comes_from_the_newest_snapshot_when_this_run_has_none(self):
+        self._archived_cache("20261013-old", "oldest", 1_000)
+        self._archived_cache("20261125-new", "newest", 3_000)
+        self._archived_cache("20261130-pre-x_backup", "middle", 2_000)
+        this_run = self.data / "archive" / "20261201-this"
+        runner.archive_outputs(this_run, self.outputs)          # holds no cache
+        with patch.object(P, "COLLAB_CACHE", self.collab_cache):
+            source = runner.seed_collab_cache(self._collab_ctx(this_run), self.data / "archive")
+        self.assertEqual(self.collab_cache.read_text(), "newest")
+        self.assertIn("20261125-new", str(source))
+        self.assertTrue(source.exists())                         # copied, not moved
+
+    def test_collab_cache_prefers_this_runs_snapshot_and_works_without_one(self):
+        self._archived_cache("20261125-new", "elsewhere", 9_000)
+        own = self._archived_cache("20261201-this", "own", 1_000)
+        with patch.object(P, "COLLAB_CACHE", self.collab_cache):
+            runner.seed_collab_cache(self._collab_ctx(own.parents[2]), self.data / "archive")
+            self.assertEqual(self.collab_cache.read_text(), "own")
+            self.collab_cache.unlink()
+            runner.seed_collab_cache(self._collab_ctx(None), self.data / "archive")  # --no-archive
+            self.assertEqual(self.collab_cache.read_text(), "elsewhere")
+
+    def test_collab_cache_in_place_is_kept_and_none_archived_is_reported(self):
+        with patch.object(P, "COLLAB_CACHE", self.collab_cache):
+            self.assertIsNone(runner.seed_collab_cache(self._collab_ctx(None), self.data / "archive"))
+            self.assertFalse(self.collab_cache.exists())
+            self._archived_cache("20261125-new", "archived", 1_000)
+            self.collab_cache.parent.mkdir(parents=True, exist_ok=True)
+            self.collab_cache.write_text("live")
+            self.assertIsNone(runner.seed_collab_cache(self._collab_ctx(None), self.data / "archive"))
+            self.assertEqual(self.collab_cache.read_text(), "live")
+
     def test_restore_round_trips_and_sets_the_newer_copy_aside(self):
         snapshot = self.data / "archive" / "s1"
         runner.archive_outputs(snapshot, self.outputs)

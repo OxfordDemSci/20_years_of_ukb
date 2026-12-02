@@ -44,7 +44,9 @@ means no stage can quietly resume from a months-old cache: every endpoint, trial
 cell and Altmetric record is fetched again. The archive is the exact previous state, with
 sha256s in `archive_manifest.json`; `--restore` moves a snapshot back, and nothing is ever
 deleted. `--seed-collab-cache` is the one deliberate exception: it copies the archived
-classifier cache back so only new institution sets are paid for.
+classifier cache back so only new institution sets are paid for: this run's snapshot's
+copy, or, when the cache was archived by an earlier run (it is untouched by runs without
+stage 08), the newest copy in any snapshot.
 
 KEYED APIS ARE CALLED ONCE. `--offline` is the development mode: keyed services
 (Dimensions, Altmetric, Anthropic) are blocked in every stage, step 01 copies the archived
@@ -296,6 +298,41 @@ def seed_from_archive(ctx: Context, paths) -> None:
         else:
             shutil.copy2(source, path)
         ctx.say(f"  seeded {P.raw_path(path)} from the archive")
+
+
+def newest_archived_copy(path: Path, archive: Path | None = None) -> Path | None:
+    """The most recently modified copy of `path` in ANY archive snapshot, or None.
+
+    A cache that a run did not touch is archived by the run before it and never comes back,
+    so the next snapshot does not hold it: on 2026-12-01 the classifier cache was only in
+    the 2026-11-25 snapshot, and `--seed-collab-cache` found nothing in its own."""
+    archive = P.DATA_ARCHIVE if archive is None else archive
+    relative = Path(path).resolve().relative_to(P.DATA.resolve())
+    found = [s / relative for s in archive.iterdir() if s.is_dir() and (s / relative).is_file()] \
+        if archive.is_dir() else []
+    return max(found, key=lambda p: p.stat().st_mtime) if found else None
+
+
+def seed_collab_cache(ctx: Context, archive: Path | None = None) -> Path | None:
+    """COPY the paid classifier cache back, so stage 08 bills only new institution sets: this
+    run's snapshot first, else the newest copy in any snapshot. A cache already in place is
+    kept. Returns the source copied, or None."""
+    path = P.COLLAB_CACHE
+    if path.exists():
+        ctx.say(f"  {P.raw_path(path)} is already in place; not seeded")
+        return None
+    source = None
+    if ctx.snapshot is not None and ctx.archived(path).is_file():
+        source = ctx.archived(path)
+    else:
+        source = newest_archived_copy(path, archive)
+    if source is None:
+        ctx.say(f"  no archived {path.name} in any snapshot: stage 08 will classify every set")
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, path)
+    ctx.say(f"  seeded {P.raw_path(path)} from {P.raw_path(source)}")
+    return source
 
 
 # =============================================================================
@@ -684,7 +721,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--allow-classification", action="store_true",
                         help="run stage 08 against the Claude API (paid)")
     parser.add_argument("--seed-collab-cache", action="store_true",
-                        help="copy the archived classifier cache back, so only new sets are paid for")
+                        help="copy the archived classifier cache back (this run's snapshot, "
+                             "else the newest snapshot holding one), so only new sets are paid for")
     parser.add_argument("--resume", metavar="RUN_ID",
                         help="continue an interrupted run: no archive, finished stages skipped")
     parser.add_argument("--no-archive", action="store_true",
@@ -826,11 +864,12 @@ def main(argv=None) -> int:
 
     ctx = Context(run_dir=run_dir, snapshot=snapshot, offline=args.offline,
                   publications=args.publications, allow_classification=args.allow_classification)
-    if snapshot is not None and not args.resume:
+    if not args.resume:
         if args.offline:
-            seed_from_archive(ctx, OFFLINE_SEEDS)
+            if snapshot is not None:
+                seed_from_archive(ctx, OFFLINE_SEEDS)
         elif args.seed_collab_cache:
-            seed_from_archive(ctx, (P.COLLAB_CACHE,))
+            seed_collab_cache(ctx)      # also with --no-archive: from the newest snapshot
     env = child_env(args.offline, environ)
 
     rows: list[dict] = []
