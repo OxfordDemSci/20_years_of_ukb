@@ -99,7 +99,7 @@ FOR_COUNTS = ACADEMIC_IMPACT / "for_counts_out"
 FOR_COUNTS_API = ACADEMIC_IMPACT / "for_counts_api"
 #: The same tables against the `research` background (A4): journal research articles,
 #: reviews and letters on both sides. The headline; FOR_COUNTS_API is the sensitivity.
-#: Point 03/05 at it with UKB_FOR_COUNTS_DIR (resolve_counts_dir).
+#: 03 and 05 read it by default; UKB_FOR_COUNTS_DIR=<FOR_COUNTS_API> runs the sensitivity.
 FOR_COUNTS_API_RESEARCH = ACADEMIC_IMPACT / "for_counts_api_research"
 
 # Analysis 02: training caches live here; current results use output/bertopic/.

@@ -1128,7 +1128,7 @@ def _current_author_leadership(core: CoreTables) -> pd.DataFrame:
 def _author_impact_from_paper_cache(core: CoreTables) -> pd.DataFrame:
     """Recompute the promoted author panel from the frozen 03 per-paper cache."""
     paper_impact = AI.paper_impact(
-        AI.resolve_counts_dir(P.FOR_COUNTS_API),
+        AI.resolve_counts_dir(P.FOR_COUNTS_API_RESEARCH),
         "for",
         level="L4",
         year_min=IMPACT_FIRST_YEAR,
@@ -1259,7 +1259,7 @@ def build_headline_impact_tables(
     per-paper inputs are available. The retained 03 author summary is an explicit,
     validated fallback for lightweight checkouts that omit those ignored caches.
     """
-    counts_dir = AI.resolve_counts_dir(P.FOR_COUNTS_API)
+    counts_dir = AI.resolve_counts_dir(P.FOR_COUNTS_API_RESEARCH)
     cache_paths = [
         counts_dir / "api_ukbb_records.json",
         counts_dir / "api_whole.for.parquet",

@@ -372,7 +372,7 @@ def build_panel_data(verbose: bool = True, *, context=None) -> dict:
         if verbose:
             print(msg)
 
-    counts_dir = AI.resolve_counts_dir(P.FOR_COUNTS_API)
+    counts_dir = AI.resolve_counts_dir(P.FOR_COUNTS_API_RESEARCH)
     say(f"loading both arms from {P.raw_path(counts_dir)} (API pathway) …")
     ctx = dict(context) if context is not None else AI.build(
         counts_dir, COL_TYPE,
