@@ -26,7 +26,9 @@ INK, STEEL_BLUE, CORAL = S.palette('navy', 'steel_blue', 'red')
 MUTED, RULE = S.neutral('muted'), S.neutral('light')
 BAR_OUTLINE = {'edgecolor': 'black', 'linewidth': S.stroke('edge')}
 NON_ACADEMIC = S.load_style('04_non_academic_panels', activate=False)
-FONT = ['Inter', 'DejaVu Sans']
+CONFERENCE_STYLE = S.load_settings()['style']['base']['conference']
+FONT = CONFERENCE_STYLE['font_family']
+POINTS = CONFERENCE_STYLE['text_points']
 LEFT, RIGHT = .052, .948
 CASE_LEFT = .605
 PAPER_REFERENCE = (
@@ -42,8 +44,8 @@ def _period():
             f'{ANALYSIS_END_DATE.day} {ANALYSIS_END_DATE:%b %Y}')
 
 
-def _text(fig, x, y, value, size, color=INK, weight='normal', **kwargs):
-    return fig.text(x, y, value, fontsize=size, fontfamily=FONT, fontweight=weight,
+def _text(fig, x, y, value, role, color=INK, weight='normal', **kwargs):
+    return fig.text(x, y, value, fontsize=POINTS[role], fontfamily=FONT, fontweight=weight,
                     color=color, va='top', linespacing=1.42, **kwargs)
 
 
@@ -53,13 +55,13 @@ def _rule(fig, x0, x1, y, color, width=.8):
 
 
 def _canvas(section, title, subtitle):
-    fig = plt.figure(figsize=(12.8, 7.2), facecolor=WHITE)
+    fig = plt.figure(figsize=CONFERENCE_STYLE['figsize'], facecolor=WHITE)
     _rule(fig, LEFT, LEFT + .024, .936, CORAL, 3)
-    _text(fig, LEFT + .038, .950, f'UK BIOBANK   /   {section.upper()}', 11, INK, 'semibold')
-    _text(fig, RIGHT, .950, _period(), 11, MUTED, ha='right')
-    _text(fig, LEFT, .879, title, 33, INK, 'bold')
-    _text(fig, LEFT, .777, subtitle, 15, MUTED)
-    _text(fig, LEFT, .060, PAPER_REFERENCE, 9.5, MUTED)
+    _text(fig, LEFT + .038, .950, f'UK BIOBANK   /   {section.upper()}', 'metadata', INK, 'semibold')
+    _text(fig, RIGHT, .950, _period(), 'metadata', MUTED, ha='right')
+    _text(fig, LEFT, .879, title, 'headline', INK, 'bold')
+    _text(fig, LEFT, .777, subtitle, 'subtitle', MUTED)
+    _text(fig, LEFT, .060, PAPER_REFERENCE, 'reference', MUTED)
     return fig
 
 
@@ -77,9 +79,9 @@ def _ranked_bars(fig, bounds, values, label_format, *, labels=None, category_col
     for rank, (label, value) in enumerate(values.items()):
         row = len(values) - 1 - rank
         color = category_colors.get(label, accent if rank == 0 else STEEL_BLUE)
-        ax.text(0, row + .06, (labels or {}).get(label, label), va='bottom', size=13, color=INK)
+        ax.text(0, row + .06, (labels or {}).get(label, label), va='bottom', size=POINTS['body'], color=INK)
         ax.text(limit, row + .06, format(value, label_format), ha='right', va='bottom',
-                size=15, weight='bold', color=INK)
+                size=POINTS['subtitle'], weight='bold', color=INK)
         if percentages:
             ax.hlines(row - .16, 0, limit, color=RULE, lw=.9, zorder=0)
         if value > 0:
@@ -93,7 +95,7 @@ def _time_axis(ax, years):
     ax.set_xticks(_year_ticks(years))
     ax.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True, steps=[1, 2, 2.5, 5, 10]))
     ax.yaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
-    ax.tick_params(length=0, labelsize=12, colors=MUTED, pad=6)
+    ax.tick_params(length=0, labelsize=POINTS['note'], colors=MUTED, pad=6)
     ax.set_axisbelow(True)
     ax.grid(axis='y', color=RULE, linewidth=.7, linestyle=(0, (2, 3)))
     ax.spines[:].set_visible(False)
@@ -109,8 +111,8 @@ def _case(fig, index, heading, subject, *, swatch=None):
     if swatch:
         _rule(fig, left, left + .016, top - .014, swatch, 4)
         left += .025
-    _text(fig, left, top, heading, 11.5, INK, 'semibold')
-    _text(fig, CASE_LEFT, top - .047, subject, 18, INK, 'semibold')
+    _text(fig, left, top, heading, 'annotation', INK, 'semibold')
+    _text(fig, CASE_LEFT, top - .047, subject, 'example', INK, 'semibold')
 
 
 def footprint(e):
@@ -121,18 +123,18 @@ def footprint(e):
              else 'Cross-sector teams in UK Biobank research')
     fig = _canvas('Collaboration', title,
                   'UK Biobank publications link education organisations to healthcare, government, nonprofits and companies.')
-    _text(fig, LEFT, .682, 'Papers pairing education with another sector', 16, INK, 'semibold')
+    _text(fig, LEFT, .682, 'Papers pairing education with another sector', 'compact_section', INK, 'semibold')
     ring = fig.add_axes([LEFT, .261, .408, .37])
     total = int(e['trend'].cumulative_papers.iloc[-1])
     if total:
         ring.pie([any_sector.papers, total - any_sector.papers], startangle=90, counterclock=False,
                  colors=[STEEL_BLUE, RULE], radius=1.16, wedgeprops={'width': .26, 'edgecolor': WHITE})
     ring.text(0, 0, f'{any_sector.share_of_all_papers_pct:.1f}%', ha='center', va='center',
-              color=INK, fontsize=33, weight='bold')
+              color=INK, fontsize=POINTS['headline'], weight='bold')
     ring.set_axis_off()
-    _text(fig, LEFT + .204, .242, f'{int(any_sector.papers):,} of {total:,} publications', 15, INK,
+    _text(fig, LEFT + .204, .242, f'{int(any_sector.papers):,} of {total:,} publications', 'subtitle', INK,
           'semibold', ha='center')
-    _text(fig, .521, .682, 'Share of all papers by partner sector', 17, INK, 'semibold')
+    _text(fig, .521, .682, 'Share of all papers by partner sector', 'section', INK, 'semibold')
     sectors_palette = NON_ACADEMIC['sector_colors']
     colors = {'Healthcare': sectors_palette['Hospital/Clinical'],
               'Government': sectors_palette['Government/Public'],
@@ -140,7 +142,7 @@ def footprint(e):
               'Company': S.palette('navy')}
     _ranked_bars(fig, [.521, .200, RIGHT - .521, .414], shares / 100, '.1%', category_colors=colors, percentages=True,
                  labels={'Company': 'Companies', 'Nonprofit': 'Nonprofit organisations'})
-    _text(fig, LEFT, .153, 'Sector shares can overlap. The overall share counts each paper once.', 12, MUTED)
+    _text(fig, LEFT, .153, 'Sector shares can overlap. The overall share counts each paper once.', 'note', MUTED)
     return fig, ()
 
 
@@ -193,7 +195,7 @@ def growth_curves(e):
     fig = _canvas('Publication growth', title, subtitle)
 
     chart_right = .597 if compare else RIGHT
-    _text(fig, LEFT, .672, 'Cumulative publications', 17, INK, 'semibold')
+    _text(fig, LEFT, .672, 'Cumulative publications', 'section', INK, 'semibold')
     ax = fig.add_axes([LEFT + .058, .205, chart_right - LEFT - .058, .379])
     if daily is None:
         # Annual totals still give a complete curve when individual dates lack day precision.
@@ -213,7 +215,7 @@ def growth_curves(e):
                 if count in (previous, last):
                     ax.annotate(f'{count:,}  ·  {date:%b %Y}', (date, daily.at[date]),
                                 xytext=(-7, 3), textcoords='offset points', ha='right', va='bottom',
-                                color=INK, fontsize=11.5, weight='semibold')
+                                color=INK, fontsize=POINTS['annotation'], weight='semibold')
     ax.set_xlim(start, max(end, start + pd.Timedelta(days=1)))
     ax.set_ylim(0, max(total, 1) * 1.11)
     if (end - start).days >= 3 * 365:
@@ -226,15 +228,15 @@ def growth_curves(e):
         ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
     ax.yaxis.set_major_locator(MaxNLocator(nbins=5, integer=True, steps=[1, 2, 5, 10]))
     ax.yaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
-    ax.tick_params(length=0, labelsize=11, colors=MUTED, pad=5)
+    ax.tick_params(length=0, labelsize=POINTS['metadata'], colors=MUTED, pad=5)
     ax.set_axisbelow(True)
     ax.grid(axis='y', color=RULE, lw=.8)
     ax.spines[:].set_visible(False)
 
     if compare:
         left = .654
-        _text(fig, left, .672, f'Time to add {step:,} papers', 17, INK, 'semibold')
-        _text(fig, left, .622, f'Starting on {start.day} {start:%B %Y}', 11.5, MUTED)
+        _text(fig, left, .672, f'Time to add {step:,} papers', 'section', INK, 'semibold')
+        _text(fig, left, .622, f'Starting on {start.day} {start:%B %Y}', 'annotation', MUTED)
         dates = pd.DatetimeIndex([start, *milestones.values()])
         days = (dates[1:] - dates[:-1]).days
         bars = fig.add_axes([left, .168, RIGHT - left, .397])
@@ -242,9 +244,9 @@ def growth_curves(e):
             row = len(days) - index - 1
             color = STEEL_BLUE if count <= previous else CORAL
             label = f'{count - step:,} to {count:,}'
-            bars.text(0, row + .12, label, color=INK, fontsize=13, va='bottom')
+            bars.text(0, row + .12, label, color=INK, fontsize=POINTS['body'], va='bottom')
             bars.text(1, row + .12, _elapsed_label(duration), transform=bars.get_yaxis_transform(),
-                      color=INK, fontsize=13, weight='bold', ha='right', va='bottom')
+                      color=INK, fontsize=POINTS['body'], weight='bold', ha='right', va='bottom')
             if duration > 0:
                 bars.barh(row - .11, duration, height=.20, color=color, clip_on=False, **BAR_OUTLINE)
         bars.set(xlim=(0, max(1, days.max())), ylim=(-.38, len(days) - .35))
@@ -258,7 +260,7 @@ def scientific_reach(e):
     fields = e['field_citations'].nlargest(3, 'fractional_citations').set_index('for_name')
     fig = _canvas('Scientific reach', f'{e["countries"]:,} countries and {e["fields"]:,} research fields',
                   'Authors’ affiliations locate participating countries. Each paper’s citations are split equally across its fields.')
-    _text(fig, LEFT, .682, 'Papers by country of author affiliation', 17, INK, 'semibold')
+    _text(fig, LEFT, .682, 'Papers by country of author affiliation', 'section', INK, 'semibold')
     ax = fig.add_axes([LEFT, .199, .491, .423])
     world = load_world_geometries().to_crs('EPSG:8857')
     map_colors = [RULE, *S.palette('cream', 'light_blue', 'steel_blue', 'navy')]
@@ -270,10 +272,10 @@ def scientific_reach(e):
     key = [Patch(facecolor=c, label=label) for c, label in
            zip(map_colors, ['0', '1–9', '10–99', '100–999', '1,000+'])]
     fig.legend(handles=key, loc='center', bbox_to_anchor=(LEFT + .245, .144), ncols=5,
-               fontsize=11.5, frameon=False, handlelength=1.2, handletextpad=.4, columnspacing=.95)
-    _text(fig, .571, .682, 'Fields with the most citations', 17, INK, 'semibold')
+               fontsize=POINTS['annotation'], frameon=False, handlelength=1.2, handletextpad=.4, columnspacing=.95)
+    _text(fig, .571, .682, 'Fields with the most citations', 'section', INK, 'semibold')
     _ranked_bars(fig, [.571, .211, RIGHT - .571, .395], fields.fractional_citations, ',.0f')
-    _text(fig, .571, .153, 'Citations recorded at extraction, rounded.', 12, MUTED)
+    _text(fig, .571, .153, 'Citations recorded at extraction, rounded.', 'note', MUTED)
     return fig, ()
 
 
@@ -290,7 +292,7 @@ def trials(e):
         groups.append('Other')
     fig = _canvas('Clinical research', f'{len(records):,} trial records cite UK Biobank research',
                   'Both interventional and observational studies reference UK Biobank papers in their registry records.')
-    _text(fig, LEFT, .682, 'Trials started each year', 17, INK, 'semibold')
+    _text(fig, LEFT, .682, 'Trials started each year', 'section', INK, 'semibold')
     ax = fig.add_axes([LEFT + .035, .232, .450, .324])
     bottom = np.zeros(len(years))
     handles = []
@@ -305,11 +307,11 @@ def trials(e):
         handles.append(Patch(facecolor=color, label=f'{group} ({annual[group].sum():,})', **BAR_OUTLINE))
     if handles:
         ax.legend(handles=handles, loc='lower left', bbox_to_anchor=(0, 1.035),
-                  ncols=len(groups), frameon=False, fontsize=12, handlelength=1, columnspacing=1.2,
+                  ncols=len(groups), frameon=False, fontsize=POINTS['note'], handlelength=1, columnspacing=1.2,
                   borderaxespad=0, labelcolor=INK)
     ax.set_ylim(0, max(1, bottom.max()) * 1.10)
     _time_axis(ax, years)
-    _text(fig, CASE_LEFT, .682, 'Examples from trial registries', 17, INK, 'semibold')
+    _text(fig, CASE_LEFT, .682, 'Examples from trial registries', 'section', INK, 'semibold')
     examples = [
         ('Interventional', 'NCT06934681', 'Testing exercise before\nweight-loss surgery'),
         ('Observational', 'NCT04440800', 'Using activity trackers to detect\nside effects of cancer treatment'),
@@ -323,7 +325,7 @@ def trials(e):
     note = 'Registry references can be added after a trial has started.'
     if years[-1] > LAST_FULL_YEAR:
         note += f' The striped bar covers starts through {ANALYSIS_END_DATE.day} {ANALYSIS_END_DATE:%B %Y}.'
-    _text(fig, LEFT, .153, note, 12, MUTED)
+    _text(fig, LEFT, .153, note, 'note', MUTED)
     return fig, notes
 
 
@@ -338,7 +340,7 @@ def patents(e):
     if annual.sum() != len(records):
         raise ValueError('Every patent document in the headline must have an in-window publication year.')
     observed = annual[annual.gt(0)]
-    _text(fig, LEFT, .682, 'Citing patent documents by publication year', 16, INK, 'semibold')
+    _text(fig, LEFT, .682, 'Citing patent documents by publication year', 'compact_section', INK, 'semibold')
     chart_right = .474 if examples else RIGHT
     ax = fig.add_axes([LEFT + .036, .232, chart_right - LEFT - .036, .356])
     if not observed.empty:
@@ -348,26 +350,26 @@ def patents(e):
         if year > LAST_FULL_YEAR or year < FIRST_FULL_YEAR:
             bar.set_hatch('//')
         ax.annotate(f'{count:,}', (year, count), xytext=(0, 4), textcoords='offset points',
-                    ha='center', color=INK, size=10, weight='semibold')
+                    ha='center', color=INK, size=POINTS['small_tick'], weight='semibold')
     ax.set_ylim(0, max(1, annual.max()) * 1.17)
     _time_axis(ax, years)
     if ANALYSIS_END_DATE.year > LAST_FULL_YEAR:
         _text(fig, LEFT, .153, f'{ANALYSIS_END_DATE.year} includes documents published through '
-              f'{ANALYSIS_END_DATE.day} {ANALYSIS_END_DATE:%B}.', 12, MUTED)
+              f'{ANALYSIS_END_DATE.day} {ANALYSIS_END_DATE:%B}.', 'note', MUTED)
 
     if examples:
         left = .535
-        _text(fig, left, .682, 'Examples of patent citations', 17, INK, 'semibold')
+        _text(fig, left, .682, 'Examples of patent citations', 'section', INK, 'semibold')
         markers = [Line2D([], [], ls='none', marker=marker, color=color, label=label)
                    for marker, color, label in [('o', STEEL_BLUE, 'Study published'), ('D', CORAL, 'Patent published')]]
         fig.legend(handles=markers, bbox_to_anchor=(left, .630), loc='upper left', ncols=2,
-                   frameon=False, borderaxespad=0, fontsize=10.5, handlelength=.8, columnspacing=1.5)
+                   frameon=False, borderaxespad=0, fontsize=POINTS['small_legend'], handlelength=.8, columnspacing=1.5)
         first = min(case['paper_year'] for case in examples)
         last = max(case['patent_year'] for case in examples)
         for index, case in enumerate(examples):
             top = .559 - index * .152
-            _text(fig, left, top, case['patent_label'], 15.5, INK, 'semibold', url=case['patent_url'])
-            _text(fig, left, top - .040, 'Study · ' + case['paper_label'], 12, MUTED,
+            _text(fig, left, top, case['patent_label'], 'patent_subject', INK, 'semibold', url=case['patent_url'])
+            _text(fig, left, top - .040, 'Study · ' + case['paper_label'], 'note', MUTED,
                   url=f'https://doi.org/{case["doi"]}')
             timeline = fig.add_axes([left, top - .122, RIGHT - left, .052])
             paper_year, patent_year = case['paper_year'], case['patent_year']
@@ -376,7 +378,7 @@ def patents(e):
             for year, marker, color, side in [(paper_year, 'o', STEEL_BLUE, -1), (patent_year, 'D', CORAL, 1)]:
                 timeline.plot(year, 0, marker=marker, color=color, markersize=6)
                 timeline.annotate(str(year), (year, 0), xytext=(side * 7, 0), textcoords='offset points',
-                                  ha='right' if side < 0 else 'left', va='center', size=10.5, color=INK)
+                                  ha='right' if side < 0 else 'left', va='center', size=POINTS['small_legend'], color=INK)
             timeline.set_axis_off()
     return fig, [case['source'] for case in examples]
 
@@ -389,7 +391,7 @@ def policy(e):
                 if complete_years else 'The study window contains no complete policy publication years.')
     fig = _canvas('Public policy', f'{len(by_publisher):,} organisations cite UK Biobank research in policy',
                   f'{len(records):,} documents cite UK Biobank papers. {coverage}')
-    _text(fig, LEFT, .682, 'Leading publishers by document count', 17, INK, 'semibold')
+    _text(fig, LEFT, .682, 'Leading publishers by document count', 'section', INK, 'semibold')
     short_names = {
         'Centers for Disease Control and Prevention': 'US Centers for Disease Control and Prevention',
         'National Bureau of Economic Research': 'US National Bureau of Economic Research',
@@ -398,7 +400,7 @@ def policy(e):
     if len(by_publisher):
         _ranked_bars(fig, [LEFT, .148, .49, .465], by_publisher.head(5), ',d',
                      labels=short_names, accent=NON_ACADEMIC['stream_colors']['policy'])
-    _text(fig, CASE_LEFT, .682, 'Policy documents published each year', 16, INK, 'semibold')
+    _text(fig, CASE_LEFT, .682, 'Policy documents published each year', 'compact_section', INK, 'semibold')
     if complete_years:
         years = np.arange(FIRST_FULL_YEAR, LAST_FULL_YEAR + 1)
         counts = records.event_year.value_counts().reindex(years, fill_value=0)
@@ -408,7 +410,7 @@ def policy(e):
         ax.set_ylim(0, max(1, counts.max()) * 1.10)
         _time_axis(ax, years)
         ax.yaxis.set_major_locator(MaxNLocator(nbins=2, integer=True))
-        ax.tick_params(labelsize=10)
+        ax.tick_params(labelsize=POINTS['small_tick'])
     examples = [
         ('World Health Organization', 'World Health Organization', 'policy.2982146',
          'Managing cardiovascular risk in primary care'),
@@ -421,8 +423,8 @@ def policy(e):
         if case and records.at[rid, 'publisher'] == publisher:
             top = .351 - i * .117
             _rule(fig, CASE_LEFT, RIGHT, top + .014, RULE)
-            _text(fig, CASE_LEFT, top, f'{label}   ·   {case[1]}', 11, MUTED)
-            _text(fig, CASE_LEFT, top - .038, case[0], 13, INK, 'semibold')
+            _text(fig, CASE_LEFT, top, f'{label}   ·   {case[1]}', 'metadata', MUTED)
+            _text(fig, CASE_LEFT, top - .038, case[0], 'body', INK, 'semibold')
             notes.append(case[2])
     return fig, notes
 

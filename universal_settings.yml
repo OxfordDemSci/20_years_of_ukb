@@ -68,6 +68,25 @@ style:
     small_fs:          13
     body_fs:           13
 
+    # Notebook 06 exports widescreen conference artwork at 3840 x 2160 pixels.
+    conference:
+      figsize: [12.8, 7.2]
+      font_family: [Inter, DejaVu Sans]
+      text_points:
+        headline: 33
+        example: 18
+        section: 17
+        compact_section: 16
+        patent_subject: 15.5
+        subtitle: 15
+        body: 13
+        note: 12
+        annotation: 11.5
+        metadata: 11
+        small_legend: 10.5
+        small_tick: 10
+        reference: 9.5
+
     # Strokes. Every edge on a filled mark is black at edge_linewidth; white is used only
     # as a separator between filled areas (stacked segments, map borders).
     edgecolor:       black
