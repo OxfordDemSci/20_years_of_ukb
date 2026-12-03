@@ -1,15 +1,19 @@
 """Load and reconcile the dated source records for notebook 06."""
 
+import re
+
 import pandas as pd
 
 from . import data_analysis_01_growth as growth
+from .data_analysis_04_non_academic_panels import load_altmetric
 from . import shared_paths as P
-from .shared_analysis_window import ANALYSIS_START_DATE, ANALYSIS_END_DATE
-from .shared_showcase import analysis_unit, parse_dictcol, parse_listcol
+from .shared_analysis_window import ANALYSIS_START_DATE, ANALYSIS_END_DATE, filter_analysis_window
+from .shared_showcase import analysis_unit, endpoint_records, load_showcase, parse_dictcol, parse_listcol
 from .shared_window_settings import configured_window
 
 
 ENDPOINTS = ('clinical_trials', 'patents', 'policy_documents')
+FUNDER_ENDPOINTS = ('datasets', *ENDPOINTS)
 
 
 def _patent_examples(records, links):
@@ -132,3 +136,193 @@ def linked_example(e, key, record_id, wording):
     row = records.loc[record_id]
     title = row['brief_title' if key == 'clinical_trials' else 'title']
     return wording, int(row.event_year), f'{record_id} · {title} · cites {", ".join(cited.unique())}'
+
+
+# Match specific award wording. A nearby mention of another organisation's fellowship
+# is common in multi-funder disclosures, so proximity alone cannot establish support.
+FUNDERS = {
+    'BHF': ('British Heart Foundation', 'grid.452924.c', r'British Heart Foundation|BHF'),
+    'CRUK': ('Cancer Research UK', 'grid.11485.39',
+             r'Cancer Research (?:UK|U\.K\.|United Kingdom)|CR[- ]?UK'),
+}
+STUDENT = 'student_or_research_training'
+EARLY = 'postdoctoral_or_early_career'
+DEVELOPMENT = 'career_development_or_establishment'
+_AWARD_WORDS = {
+    STUDENT: (r'studentships?|(?:Ph\.?\s?D\.?|DPhil|doctoral|undergraduate|master[’\']?s?)'
+              r'\s+(?:research\s+)?(?:students?(?:hips?)?|scholarships?|(?:training )?program(?:me)?s?|fellowships?|bursar(?:y|ies))'
+              r'|clinical research training fellowships?'),
+    EARLY: (r'(?:post[-‐‑– ]?doc(?:toral)?|early[-‐‑– ]career)\s+'
+            r'(?:(?:basic science|clinical|research|training|transition)\s+){0,3}'
+            r'(?:fellow(?:ships?)?s?|researchers?|scientists?|awards?|grants?)'),
+    DEVELOPMENT: r'career development fellowships?',
+}
+_AWARD_PREFIX = (r'(?:(?:population research|research careers|committee|immediate|clinical|research|'
+                 r'cardiovascular biomedicine|Cambridge Cancer Centre|centre (?:for|of) research excellence|'
+                 r'(?:four|4)[-‐‑– ]year|MB|Pat Merriman|Mautner|CRE|non-clinical|DTP|and University of Glasgow)'
+                 r'[ (–-]+){0,4}')
+_AWARD_FROM = (r'\s+(?:(?:who\s+)?(?:is\s+|was\s+)?(?:jointly\s+)?'
+               r'(?:funded|supported|provided|awarded|sponsored)\s+by|from|of|through)\s+(?:the\s+)?(?:Cambridge\s+)?')
+_BHF_CODES = {
+    STUDENT: re.compile(r'\bFS/(?:PhD|4yPhD|MBPhD|CRTF)/(?:[A-Z]/)?\d{2}/\d+\b', re.I),
+    EARLY: re.compile(r'\bFS/IPBSRF/\d{2}/\d+\b', re.I),
+}
+TEXT_REVIEW = 'Text mention only; review'
+NO_AWARD = 'No qualifying award found'
+
+
+def _award_patterns(code):
+    aliases = FUNDERS[code][2]
+    funder = rf'\b(?:the)?(?:{aliases})(?!\w)'
+    named = rf'{funder}(?:\s*\((?:{aliases})\))?'
+    awards = _AWARD_WORDS.copy()
+    if code == 'CRUK':
+        awards[EARLY] += r'|clinician scientist fellowships?'
+        awards[DEVELOPMENT] += r'|career establishment awards?'
+    wording = {stage: re.compile(rf'(?:{named}[\s:(–-]+{_AWARD_PREFIX}(?:{award})\b|'
+                                 rf'\b(?:{award}){_AWARD_FROM}{named})', re.I)
+               for stage, award in awards.items()}
+    period = (r'\bfor (?:his|her|their) (?:PhD|DPhil) (?:period|studies),\s+'
+              r'(?:[A-Z][\w.’-]*\s+){1,4}(?:was|is) (?:supported|funded) by (?:the )?')
+    wording[STUDENT] = re.compile(rf'{wording[STUDENT].pattern}|{period}{named}', re.I)
+    return re.compile(funder, re.I), wording, awards
+
+
+def _excerpt(text, match):
+    # Keep context for recipient initials and grant numbers, avoiding partial words at the edges.
+    start = text.rfind(' ', 0, max(0, match.start() - 60)) + 1
+    end = text.find(' ', min(len(text), match.end() + 85))
+    return ('…' if start else '') + text[start:end if end >= 0 else None] + ('…' if end >= 0 else '')
+
+
+def _funder_grants(grants, name, awards, codes):
+    """Index each target award by its own ID before joining it to the paper's supporting grants."""
+    result = {}
+    patterns = {stage: re.compile(rf'\b(?:{expr})\b', re.I) for stage, expr in awards.items()}
+    for grant in grants[grants.funder_org_name.eq(name)].itertuples():
+        numbers = [entry['project_num'] for entry in parse_listcol(grant.project_numbers) if entry.get('project_num')]
+        schemes = parse_listcol(grant.funding_schemes)
+        label = ' · '.join(filter(None, [grant.id, ', '.join(numbers), grant.title, ', '.join(schemes)]))
+        text = ' | '.join(filter(None, [grant.title, *schemes]))
+        stages = {stage for stage, matcher in patterns.items() if matcher.search(text)}
+        stages.update(stage for stage, pattern in codes.items() if any(pattern.fullmatch(n) for n in numbers))
+        result[grant.id] = label, stages
+    return result
+
+
+def _statement_matches(sections, pattern, code_pattern):
+    excerpts = []
+    for field, text in sections.items():
+        match = pattern.search(text)
+        if match is None and code_pattern:
+            match = code_pattern.search(text)
+        if match:
+            excerpts.append(f'{field}: {_excerpt(text, match)}')
+    return ' | '.join(excerpts)
+
+
+def _uk_affiliations(raw):
+    return ' | '.join(sorted({aff['name'] for author in parse_listcol(raw)
+                              for aff in parse_listcol(author.get('affiliations'))
+                              if aff.get('country_code') == 'GB' and aff.get('name')}))
+
+
+def _screen_funder(papers, grants, code):
+    name, org_id, _ = FUNDERS[code]
+    funder, patterns, awards = _award_patterns(code)
+    codes = _BHF_CODES if code == 'BHF' else {}
+    grant_index = _funder_grants(grants, name, awards, codes)
+    rows = []
+    for paper in papers.itertuples():
+        indexed = any(f.get('id') == org_id or f.get('name') == name for f in parse_listcol(paper.funders))
+        award_ids = sorted(g for g in set(parse_listcol(paper.supporting_grant_ids)) if g in grant_index)
+        sections = {field: ' '.join(value.split()) for field in ('funding_section', 'acknowledgements')
+                    if isinstance(value := getattr(paper, field), str) and value.strip()}
+        mention = _statement_matches(sections, funder, None)
+        # A scheme-specific reference can identify BHF even if its name is missing.
+        if not (indexed or award_ids or mention or any(p.search(t) for p in codes.values() for t in sections.values())):
+            continue
+        row = dict(publication_id=paper.id, title=paper.title, doi=paper.doi, date=paper.date,
+                   year=paper.year, journal=parse_dictcol(paper.journal).get('title', ''),
+                   publication_url=f'https://doi.org/{paper.doi}' if pd.notna(paper.doi) and paper.doi
+                   else paper.dimensions_url, uk_affiliations=paper.uk_affiliations,
+                   funder=name, indexed_funder=indexed, funder_grant_ids=' | '.join(award_ids),
+                   funder_grant_details=' | '.join(grant_index[g][0] for g in award_ids), funder_mention_excerpt=mention)
+        for stage, pattern in patterns.items():
+            statement = _statement_matches(sections, pattern, codes.get(stage))
+            linked = ' | '.join(grant_index[g][0] for g in award_ids if stage in grant_index[g][1])
+            row[stage + '_statement'], row[stage + '_grant'] = statement, linked
+            row[stage] = bool(statement or linked)
+        statement = any(row[k + '_statement'] for k in patterns)
+        grant = any(row[k + '_grant'] for k in patterns)
+        row['career_evidence'] = {(True, True): 'Statement and linked award', (True, False): 'Paper statement only',
+                                  (False, True): 'Linked award only', (False, False): NO_AWARD}[statement, grant]
+        row['funder_match'] = ('Indexed funder or linked grant' if indexed or award_ids else
+                               'Explicit award in paper' if statement else TEXT_REVIEW)
+        rows.append(row)
+    cols = ['publication_id', 'title', 'doi', 'date', 'year', 'journal', 'publication_url', 'uk_affiliations',
+            'funder', 'funder_match', 'career_evidence', *patterns,
+            *(stage + suffix for stage in patterns for suffix in ('_statement', '_grant')),
+            'indexed_funder', 'funder_grant_ids', 'funder_grant_details', 'funder_mention_excerpt']
+    result = pd.DataFrame(rows, columns=cols)
+    priority = result.career_evidence.map({'Statement and linked award': 0, 'Paper statement only': 1,
+                                           'Linked award only': 2, NO_AWARD: 3})
+    return (result.assign(priority=priority, review=result.funder_match.eq(TEXT_REVIEW))
+            .sort_values(['review', 'priority', 'date', 'publication_id'], ascending=[True, True, False, True])
+            .drop(columns=['priority', 'review']).reset_index(drop=True))
+
+
+def funder_publications():
+    """Screen distinct, UK-affiliated publications through the inclusive notebook cutoff."""
+    specs = {key: growth.ENDPOINT_SPECS[key] for key in FUNDER_ENDPOINTS}
+    arrays = [column for key, spec in specs.items()
+              for column in (spec['id_col'], f'{key}__id', spec['event_col'])]
+    columns = ['id', 'title', 'doi', 'date', 'year', 'journal', 'dimensions_url', 'research_org_countries', 'authors',
+               'funders', 'supporting_grant_ids', 'funding_section', 'acknowledgements', 'times_cited', *arrays]
+    papers = filter_analysis_window(load_showcase(columns=columns, parse=arrays, unit='papers'))
+    if papers.id.isna().any() or papers.id.duplicated().any():
+        raise ValueError('Funder screening requires a unique identifier for every publication.')
+    uk = papers[papers.research_org_countries.map(
+        lambda raw: any(country.get('id') == 'GB' for country in parse_listcol(raw)))].copy()
+    uk['uk_affiliations'] = uk.authors.map(_uk_affiliations)
+    uk = growth.restrict_endpoint_dates(uk, specs)
+    news = load_altmetric(papers.assign(doi_clean=papers.doi.astype('string').str.strip().str.lower()))
+    news = news.groupby('id')['News mentions'].max()
+    reach = pd.DataFrame({
+        'publication_id': uk.id,
+        'snapshot_citations': pd.to_numeric(uk.times_cited, errors='raise').astype('Int64'),
+        'snapshot_news_mentions': uk.id.map(news).astype('Int64'),
+    })
+    for key, spec in specs.items():
+        reach[f'{key}_ids'] = uk[spec['id_col']].map(lambda ids: ' | '.join(sorted(set(ids))))
+    grants = endpoint_records('grants', fields=['funder_org_name', 'title', 'funding_schemes', 'project_numbers'])
+    return {code: _screen_funder(uk, grants, code).merge(reach, on='publication_id', validate='1:1')
+            for code in FUNDERS}, len(uk)
+
+
+def portfolio_outcomes(papers):
+    """Summarise a paper cohort, counting a shared endpoint once within its portfolio."""
+    counts = {}
+    for key in FUNDER_ENDPOINTS:
+        ids = papers[f'{key}_ids'].fillna('')
+        linked = ids[ids.ne('')]
+        counts[key] = (linked.str.split(' | ', regex=False).explode().nunique(), len(linked))
+    for key in ('snapshot_citations', 'snapshot_news_mentions'):
+        values = papers[key]
+        counts[key] = (values.sum(min_count=1), int(values.gt(0).sum()))
+    return pd.DataFrame.from_dict(counts, orient='index', columns=['outcomes', 'papers_with_evidence'])
+
+
+def portfolio_activity_years(papers):
+    """Look up event years for the distinct, already date-filtered IDs in each funder portfolio."""
+    result = {}
+    for key in FUNDER_ENDPOINTS:
+        ids = papers[f'{key}_ids'].replace('', pd.NA).dropna().str.split(' | ', regex=False).explode().unique()
+        field = growth.ENDPOINT_SPECS[key]['event_col'].split('__')[1]
+        records = endpoint_records(key, fields=[field]).set_index('id', verify_integrity=True)
+        dates = records.loc[ids, field].astype('string')
+        years = dates.str.extract(r'^(\d{4})(?:\b|$)', expand=False).astype('Int64')
+        if years.isna().any() or not years.between(ANALYSIS_START_DATE.year, ANALYSIS_END_DATE.year).all():
+            raise ValueError(f'Missing or out-of-window {key} event date in the portfolio.')
+        result[key] = years.value_counts().sort_index()
+    return result

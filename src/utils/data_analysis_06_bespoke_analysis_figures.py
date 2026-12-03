@@ -1,4 +1,4 @@
-"""Build, preview and export the six UK Biobank conference graphics for notebook 06."""
+"""Build, preview and export conference and funder graphics for notebook 06."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,7 +14,10 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from .data_analysis_06_bespoke_analysis_sources import linked_example, read_evidence
+from .data_analysis_06_bespoke_analysis_sources import (
+    DEVELOPMENT, EARLY, FUNDERS, NO_AWARD, STUDENT, TEXT_REVIEW, linked_example,
+    portfolio_activity_years, portfolio_outcomes, read_evidence,
+)
 from . import shared_paths as P
 from . import shared_style as S
 from .shared_analysis_window import ANALYSIS_START_DATE, ANALYSIS_END_DATE, FIRST_FULL_YEAR, LAST_FULL_YEAR
@@ -578,11 +581,11 @@ SLACK_POINTS = {
 }
 
 
-def _save_graphic(fig, stem):
+def _save_graphic(fig, stem, directory=OUT):
     """Save a single geometry to vector PDF/SVG and a 300 dpi PNG."""
-    OUT.mkdir(parents=True, exist_ok=True)
-    paths = [OUT / f'{stem}.{ext}' for ext in ('pdf','png','svg')]
-    with TemporaryDirectory(dir=OUT) as tmp, mpl.rc_context({
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = [directory / f'{stem}.{ext}' for ext in ('pdf','png','svg')]
+    with TemporaryDirectory(dir=directory) as tmp, mpl.rc_context({
         'savefig.bbox': None, 'pdf.fonttype': 42, 'svg.fonttype': 'none',
         'svg.hashsalt': 'ukb-conference', 'font.family': FONT,
     }):
@@ -679,3 +682,138 @@ def export_all():
     for stem in FIGURES:
         publish(stem, evidence, exports, preview=False)
     return bundle_graphics(exports)
+
+
+_PORTFOLIO_ROWS = {
+    'snapshot_citations': 'Scholarly citations',
+    'datasets': 'Associated datasets',
+    'clinical_trials': 'Citing trial records',
+    'patents': 'Citing patent documents',
+    'policy_documents': 'Citing policy documents',
+    'snapshot_news_mentions': 'News mentions',
+}
+
+
+def _career_award_timeline(fig, career):
+    """Accumulate papers once, with the additional evidence from statements stacked above grant records."""
+    dates = pd.to_datetime(career.date, errors='raise')
+    from_grants = career.career_evidence.isin(['Linked award only', 'Statement and linked award'])
+    from_statements = career.career_evidence.eq('Paper statement only')
+    if not (from_grants ^ from_statements).all() or dates.isna().any():
+        raise ValueError('Every career-award paper must have a publication date and an evidence source.')
+    daily = pd.DataFrame({'grant': from_grants.to_numpy(), 'statement': from_statements.to_numpy()}, index=dates)
+    daily = daily.groupby(level=0).sum()
+    days = daily.index.union(pd.DatetimeIndex([ANALYSIS_START_DATE, ANALYSIS_END_DATE]))
+    curve = daily.reindex(days, fill_value=0).sort_index().cumsum()
+    grants = curve.grant
+    all_awards = grants + curve.statement
+
+    _text(fig, LEFT, .680, 'Cumulative papers with career awards', 'section', INK, 'semibold')
+    handles = [Patch(facecolor=color, label=label) for color, label in (
+        (STEEL_BLUE, 'Grant records alone'), (CORAL, 'Grants and funding statements'))]
+    fig.legend(handles=handles, loc='upper left', bbox_to_anchor=(LEFT, .624), ncols=2, frameon=False,
+               borderaxespad=0, handlelength=1, handletextpad=.4, columnspacing=1, fontsize=POINTS['small_legend'])
+    ax = fig.add_axes([LEFT + .045, .238, .397, .304])
+    for lower, upper, color in [(grants * 0, grants, STEEL_BLUE), (grants, all_awards, CORAL)]:
+        ax.fill_between(days, lower.to_numpy(), upper.to_numpy(), step='post', color=color, alpha=.25, lw=0)
+        ax.step(days, upper, where='post', color=color, lw=2)
+    for values, color in [(grants, STEEL_BLUE), (all_awards, CORAL)]:
+        if color == STEEL_BLUE and grants.iloc[-1] == all_awards.iloc[-1]:
+            continue
+        count = int(values.iloc[-1])
+        ax.plot(days[-1], count, 'o', color=color, ms=4, clip_on=False)
+        ax.annotate(f'{count:,}', (days[-1], count), xytext=(5, 0), textcoords='offset points',
+                    va='center', weight='semibold', fontsize=POINTS['annotation'], color=INK)
+    ax.set(xlim=(ANALYSIS_START_DATE, max(ANALYSIS_END_DATE, ANALYSIS_START_DATE + pd.Timedelta(days=1))),
+           ylim=(0, max(1, len(career)) * 1.1))
+    ticks = _year_ticks(np.arange(ANALYSIS_START_DATE.year, ANALYSIS_END_DATE.year + 1))
+    ax.set_xticks([max(ANALYSIS_START_DATE, pd.Timestamp(int(year), 1, 1)) for year in ticks], labels=ticks)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+    ax.tick_params(length=0, labelsize=POINTS['metadata'], colors=MUTED, pad=5)
+    ax.set_axisbelow(True)
+    ax.grid(axis='y', color=RULE, lw=.8)
+    ax.spines[:].set_visible(False)
+
+
+def _funder_graphic(code, included, career, outcomes):
+    extra = int(career.career_evidence.eq('Paper statement only').sum())
+    fig = _canvas(FUNDERS[code][0], f'{len(career):,} papers with documented career support',
+                  f'Grant records identified {len(career) - extra:,} papers with student, training or career awards. '
+                  f'Authors’ funding statements added {extra:,}.')
+    _career_award_timeline(fig, career)
+
+    left = .565
+    _text(fig, left, .680, f'Reach of all {len(included):,} UK-affiliated papers', 'compact_section', INK, 'semibold')
+    _text(fig, left, .619, 'Dots mark active years. Coral marks the busiest.', 'annotation', MUTED)
+    years_by_type = portfolio_activity_years(included)
+    rows = ['clinical_trials', 'patents', 'policy_documents', 'datasets']
+    ax = fig.add_axes([left, .238, RIGHT - left, .320])
+    years = np.arange(ANALYSIS_START_DATE.year, ANALYSIS_END_DATE.year + 1)
+    ax.set(xlim=(years[0] - .35, years[-1] + .35), ylim=(3.95, -.72))
+    for row, key in enumerate(rows):
+        annual = years_by_type[key]
+        count = int(outcomes.at[key, 'outcomes'])
+        if annual.sum() != count:
+            raise ValueError(f'{key} calendar and recorded total disagree.')
+        ax.text(0, row - .26, _PORTFOLIO_ROWS[key], transform=ax.get_yaxis_transform(),
+                fontsize=POINTS['body'], color=INK, va='baseline')
+        ax.text(1, row - .26, f'{count:,}', transform=ax.get_yaxis_transform(),
+                fontsize=POINTS['body'], color=INK, weight='bold', va='baseline', ha='right')
+        ax.hlines(row + .12, years[0], years[-1], color=RULE, lw=.8, zorder=0)
+        peak = annual.eq(annual.max())
+        ax.scatter(annual.index, np.full(len(annual), row + .12), c=np.where(peak, CORAL, STEEL_BLUE),
+                   s=np.where(peak, 64, 27), linewidths=0)
+    ticks = _year_ticks(years)
+    ax.set_xticks(ticks, labels=ticks)
+    ax.set_yticks([])
+    ax.tick_params(length=0, labelsize=POINTS['metadata'], colors=MUTED, pad=3)
+    ax.spines[:].set_visible(False)
+    citations = outcomes.at['snapshot_citations', 'outcomes']
+    news = outcomes.at['snapshot_news_mentions', 'outcomes']
+    snapshot = [f'{v:,.0f} {label}' for v, label in [(citations, 'scholarly citations'), (news, 'news mentions')]
+                if pd.notna(v)]
+    _text(fig, left, .161, '   ·   '.join(snapshot), 'annotation', INK, 'semibold')
+    if FIRST_FULL_YEAR <= LAST_FULL_YEAR < ANALYSIS_END_DATE.year:
+        _text(fig, left, .118, f'Policy and dataset records through {LAST_FULL_YEAR}.', 'small_legend', MUTED)
+    return fig
+
+
+def publish_funder(code, papers, uk_total, *, preview=True):
+    """Export one review CSV and its matching infographic, independently of the conference archive."""
+    stem = FUNDERS[code][0].lower().replace(' ', '_')
+    table_dir = P.TABLE_DATA_ANALYSIS / '06_bespoke_analysis' / 'funders'
+    table_dir.mkdir(parents=True, exist_ok=True)
+    csv = table_dir / f'{stem}.csv'
+    included = papers.loc[papers.funder_match.ne(TEXT_REVIEW)]
+    career = included.loc[included.career_evidence.ne(NO_AWARD)]
+    all_outcomes = portfolio_outcomes(included)
+    with TemporaryDirectory(dir=table_dir) as tmp, mpl.rc_context({'font.family': FONT}):
+        staged = Path(tmp) / csv.name
+        papers.to_csv(staged, index=False, encoding='utf-8-sig')
+        fig = _funder_graphic(code, included, career, all_outcomes)
+        try:
+            paths = _save_graphic(fig, stem, OUT / 'funders')
+        finally:
+            plt.close(fig)
+        staged.replace(csv)
+    if preview:
+        from IPython.display import HTML, Image as NotebookImage, display
+
+        print(f'{len(papers):,} CSV rows, including {papers.funder_match.eq(TEXT_REVIEW).sum():,} '
+              'additional text mentions for review.')
+        for path in [csv, *paths]:
+            print(path.relative_to(P.OUTPUT))
+        detail = pd.concat({'All papers': all_outcomes, 'Career-award papers': portfolio_outcomes(career)}, axis=1)
+        detail = detail.loc[list(_PORTFOLIO_ROWS)].rename(
+            index=_PORTFOLIO_ROWS,
+            columns={'outcomes': 'Total', 'papers_with_evidence': 'Contributing papers'},
+        )
+        award_counts = career[[STUDENT, EARLY, DEVELOPMENT]].sum().rename(
+            index={STUDENT: 'Studentships and research training', EARLY: 'Postdoctoral and early career',
+                   DEVELOPMENT: 'Career development and establishment'},
+        )
+        display(HTML(f'<details><summary>Supporting counts · {uk_total:,} UK-affiliated papers screened</summary>'
+                     + detail.to_html(na_rep='—') + award_counts.to_frame('Papers (groups overlap)').to_html()
+                     + '</details>'))
+        display(NotebookImage(filename=str(paths[1]), width=900))
+    return csv, *paths
