@@ -124,7 +124,6 @@ FIELD_COUNTS = FOR_COUNTS / "field_counts.parquet"
 FIELD_TOTALS = FOR_COUNTS / "field_totals.parquet"
 FIELD_COVERAGE = FOR_COUNTS / "field_coverage.parquet"
 CT_CSV = CLINICAL_TRIALS / "clinical_trials.csv"
-CT_UKBB_PAPERS = CLINICAL_TRIALS / "ct_ukbb_papers.csv"
 # Raw-response caches of the two MeSH lookups behind the trials arm: ClinicalTrials.gov's
 # condition/intervention browse modules per NCT id, and NLM's descriptor -> tree numbers.
 # They used to be named only inside their modules; the data-creation archive needs them.
@@ -270,7 +269,14 @@ ALTMETRIC_INI = ROOT / "config" / "altmetric.ini"
 # -- deliverables: everything a notebook exports lands under output/ -----------------
 # The notebooks' savedirs are configured in universal_settings.yml; these constants are
 # for code that writes a file directly.
-OUTPUT = ROOT / "output"
+if __package__:
+    from .shared_analysis_window import WINDOW_NAME
+else:
+    from shared_analysis_window import WINDOW_NAME
+
+OUTPUT_ROOT = ROOT / "output"
+OUTPUT = OUTPUT_ROOT / WINDOW_NAME
+FROZEN_TOPIC_ASSIGNMENTS = OUTPUT_ROOT / "bertopic" / "showcase_plus_id_topics.csv"
 VALIDATION_OUTPUT = OUTPUT / "validation"
 VALIDATION_HELDOUT = VALIDATION_OUTPUT / "ukb_prompt_validation_heldout_v3"
 VALIDATION_HELDOUT_INTERMEDIATE = VALIDATION_HELDOUT / "intermediate"
@@ -279,11 +285,11 @@ VALIDATION_HELDOUT_FIGURES = VALIDATION_HELDOUT / "figures"
 OUTPUT_FIGURES = OUTPUT / "figures"
 FIG_DATA_ANALYSIS = OUTPUT_FIGURES / "data_analysis"
 FIG_DATA_CREATION = OUTPUT_FIGURES / "data_creation"
-FIG_MANUSCRIPT = OUTPUT_FIGURES / "manuscript"
+FIG_MANUSCRIPT = OUTPUT_ROOT / "figures" / "manuscript"  # supplied Figure 1 artwork
 OUTPUT_TABLES = OUTPUT / "tables"
 TABLE_DATA_ANALYSIS = OUTPUT_TABLES / "data_analysis"
 # One directory per data-creation run: a log per stage, summary.csv, changes.csv.
-DATA_CREATION_RUNS = OUTPUT / "data_creation_runs"
+DATA_CREATION_RUNS = OUTPUT_ROOT / "data_creation_runs"
 
 FIG_GROWTH = FIG_DATA_ANALYSIS / "01_growth"
 TABLE_GROWTH = TABLE_DATA_ANALYSIS / "01_growth"
@@ -293,6 +299,7 @@ TABLE_GROWTH = TABLE_DATA_ANALYSIS / "01_growth"
 TABLE_CONTENT = OUTPUT_TABLES / "02_content"
 TABLE_ACADEMIC_IMPACT = OUTPUT_TABLES / "03_academic_impact"
 TABLE_NON_ACADEMIC = OUTPUT_TABLES / "04_non_academic"
+CT_UKBB_PAPERS = TABLE_NON_ACADEMIC / "ct_ukbb_papers.csv"
 # The policy deep-dive notebook (04_non_academic_policy_detail.ipynb) writes here.
 TABLE_POLICY_DETAIL = TABLE_NON_ACADEMIC / "policy_detail"
 # The policy-impact companion (04_non_academic_policy_impact.ipynb) writes here.

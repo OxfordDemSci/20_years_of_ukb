@@ -26,6 +26,7 @@ class TopicResultsReuseTests(unittest.TestCase):
         self.folder = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         for name, value in {
             "OUTPUT": self.folder / "output",
+            "FROZEN_TOPIC_ASSIGNMENTS": self.folder / "frozen" / "showcase_plus_id_topics.csv",
             "CONTENT": self.folder / "content",
             "TOPIC_ASSIGNMENTS": self.folder / "content" / "showcase_plus_id_topics.csv",
             "ACADEMIC_IMPACT": self.folder / "academic_impact",
@@ -47,6 +48,17 @@ class TopicResultsReuseTests(unittest.TestCase):
         self.output.mkdir(parents=True)
         (self.output / "embeddings.npy").write_bytes(b"intermediate cache")
         self.assertIsNone(find_existing_topic_results(self.output))
+
+    def test_frozen_model_retains_its_training_window_and_hash(self):
+        path = self.results(P.FROZEN_TOPIC_ASSIGNMENTS)
+        sidecar = path.with_suffix(".analysis_window.json")
+        meta = json.loads(sidecar.read_text())
+        meta.update(analysis_end_date="2024-12-31", training_max_year=2024)
+        sidecar.write_text(json.dumps(meta))
+        self.assertEqual(find_existing_topic_results(self.output), path)
+        path.write_text(path.read_text().replace("genetics", "modified"))
+        with self.assertRaisesRegex(ValueError, "unverified topic cache"):
+            find_existing_topic_results(self.output)
 
     def test_current_and_legacy_locations_are_recognised(self):
         legacy = self.results(P.TOPIC_ASSIGNMENTS)

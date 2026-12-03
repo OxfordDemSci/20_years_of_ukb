@@ -87,9 +87,12 @@ verified diagnostics are available. Source tables and artifact manifests are ret
 suggested captions appear below the figures in the notebook. The previous
 two content notebooks are preserved under `_archived/` and do not run in the batch.
 
-Completed topic-result CSVs in `output/bertopic/` or registered legacy locations are
-reused before importing any modelling libraries. Matching `.analysis_window.json`
-provenance must verify 2013–2025 training; invalid caches stop without starting a refit.
+Notebook 02 first checks for a fitted model in the selected window’s output directory,
+then for the supplied frozen `output/bertopic/showcase_plus_id_topics.csv`. It verifies
+the file hash and training dates before joining assignments to eligible publication IDs.
+The frozen model covers 2013–2025. Its time series also requires the current
+publication year to fall within the training years. Papers without an assignment still enter the
+eligible corpus for the FoR and RCDC panels.
 If results are missing, the five-configuration, five-seed robustness analysis runs once;
 embeddings and successful parameter/seed runs are cached independently. Set
 `RUN_TOPIC_MODELLING = False` to inspect the classification analyses without fitting,
@@ -133,22 +136,36 @@ is silent; print a readable data summary when a notebook needs a status update.
 Notebooks run in slug order; within a slug, in numeric order. Several are currently blocked
 or broken — [`doc/STATE.md`](doc/STATE.md) lists exactly which, and why.
 
-All analyses use **1 January 2013–31 December 2025**, inclusive, defined in
-`src/utils/shared_analysis_window.py`. Publication and linked-event inputs are filtered
-before metrics, rankings, model fitting, and plotting. A year or date outside this
-window excludes a record, and records with no usable date or
-year are excluded. Raw source files remain intact, so source-inventory audits can still
-report all 26,109 records, including the excluded 2026 publications.
+Set the inclusive `analysis_window.start_date` and `end_date` in
+`universal_settings.yml`. The manuscript default is 2013-01-01 through 2025-12-31.
+If you change the YAML in Jupyter, restart the kernel and run from the first cell.
+For a single run, override either date from the repository root:
 
-`load_showcase()` reads the raw source. Analysis code must apply
-`filter_analysis_window()` before using it. BERTopic caches are tied to the eligible
-training corpus; old topic exports require retraining with the full 2013–2025 window and a matching
-`.analysis_window.json` provenance file before reuse.
+```bash
+bash run_analysis_notebooks.sh --end-date 2026-12-01 --only 01_growth 02_content 03_academic_impact 04_non_academic 05_author_characteristics
+```
 
-The publication/event cutoff is distinct from measurement time: citation totals retain
-the **26 August 2026 snapshot**, and Altmetric totals retain their available source
-snapshot. These sources do not provide the histories needed to reconstruct those
-totals as of December 2025.
+Figures, tables, fitted results and run logs are written below
+`output/<start-date>_through_<end-date>/`. For example, the command above writes
+to `output/2013-01-01_through_2026-12-01/`. Paths to generated analysis products
+elsewhere in this guide are relative to that window’s output root. Raw inputs,
+the frozen topic model and the locked classifier-validation inputs are shared.
+
+The 1 December 2026 handoff contains 30,199 publication records. The analysis reads
+the source flags, LLM votes and work-level publication decisions from
+`data/showcase/showcase+/showcase_plus_all_endpoints_wide.parquet`. The local
+`local/pre_20261201_handoff/` directory holds backups of inputs the import replaced.
+`local/ukb_analysis_inputs_20261201.sha256.json` records the verified paths, sizes
+and SHA-256 hashes of all 68 supplied files.
+Publication and event dates are filtered separately. Records with only a year
+qualify when the entire year is within the selected window. Citation and Altmetric
+totals retain their input snapshot values. Changing the cutoff cannot reconstruct
+those totals at an earlier date.
+
+Field-reference comparisons use complete calendar years covered by the supplied
+benchmarks (2015–2025). The saved topic assignments and gender-reference tables
+also have their own coverage. Check the displayed years and denominators when
+using these alongside publication counts from 2026.
 
 Part IV of `04_non_academic.ipynb` analyses saved organisation classifications. It can
 rebuild the labelled table from a complete cache without credentials. Missing
@@ -171,7 +188,7 @@ in addition to the analysis dependencies. It uses that interpreter for every ker
 
 Each notebook stops at its first error. Terminal output is one result line per
 notebook, with a brief error when needed, followed by totals. Error messages appear in
-`output/notebook_runs/<run>/summary.csv`, alongside compact logs identifying the
+`output/<start-date>_through_<end-date>/notebook_runs/<run>/summary.csv`, alongside compact logs identifying the
 failing cell and executed notebook copies. Tracebacks are omitted, and notebook
 outputs are kept in the copies rather than repeated in logs. Original notebooks are
 preserved; their code still writes the usual analysis outputs. The script exits nonzero if any notebook fails.

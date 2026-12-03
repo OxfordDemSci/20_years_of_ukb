@@ -78,7 +78,7 @@ class DatasetFigureRetentionTests(unittest.TestCase):
     def test_semantic_data_outside_window_cannot_use_current_metric(self):
         models, yearly, categories, _, semantics, metrics, _ = inputs()
         semantics.loc[0, "year_int"] = 2026
-        with self.assertRaisesRegex(ValueError, "2013–2025"):
+        with self.assertRaisesRegex(ValueError, "2013-01-01 to 2025-12-31"):
             F.plot_semantic_diagnostics(semantics)
 
     def test_original_25_term_views_and_detailed_consensus_groups_are_retained(self):

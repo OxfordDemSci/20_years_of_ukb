@@ -102,6 +102,16 @@ class ContentFigureTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'per-paper topic-results'):
                     panels.load_topic_year_matrix(corpus)
 
+    def test_frozen_model_excludes_ids_redated_beyond_its_training_years(self):
+        corpus = pd.DataFrame({'id': ['a', 'b'], 'year': [2024, 2025]})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'showcase_plus_id_topics.csv'
+            pd.DataFrame({'id': ['a', 'b'], 'topics': [1, 2]}).to_csv(path, index=False)
+            write_topic_window_provenance(path, [2024, 2024])
+            with patch.object(panels.P, 'FROZEN_TOPIC_ASSIGNMENTS', path):
+                assigned, _, _ = panels.load_topic_year_matrix(corpus, topic_results=path)
+        self.assertEqual(assigned['id'].tolist(), ['a'])
+
     def test_plots_read_the_exact_cache_selected_by_the_model_stage(self):
         corpus = pd.DataFrame({'id': ['a'], 'year': [2025]})
         with tempfile.TemporaryDirectory() as folder:

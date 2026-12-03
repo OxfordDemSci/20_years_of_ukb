@@ -108,7 +108,7 @@ class AcademicImpactConsolidationTests(unittest.TestCase):
             "author_summary_with_impact_metrics.csv", "author_paper_fractional_credit_table.csv",
             "input_manifest_author_impact_notebook.csv", "panel_d_citation_cutoffs.csv",
             "si1_impact_table_all_weights.csv", "si2_fastest_growing_fields.csv",
-            "NP.assert_parameters_match(D)", "ANALYSIS_MIN = 2015",
+            "NP.assert_parameters_match(D)", "ANALYSIS_MIN, ANALYSIS_MAX = AI.reference_window(",
             'ARTIFACTS.save_manifest("panel_manifest.csv")',
         ):
             self.assertIn(marker, self.source)

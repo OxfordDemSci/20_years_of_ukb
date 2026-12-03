@@ -108,7 +108,7 @@ class ValidationReuseTests(unittest.TestCase):
         frame = self.make_cache()
         frame.loc[0, "year"] = 2012
         frame.to_csv(self.output / "predictions_p1_conservative.csv", index=False)
-        with self.assertRaisesRegex(ValueError, "2013–2025"):
+        with self.assertRaisesRegex(ValueError, "2013-01-01 to 2025-12-31"):
             self.run_cached()
         self.assertFalse((self.output / "results_p1_conservative.csv").exists())
 
@@ -156,7 +156,7 @@ class ValidationReuseTests(unittest.TestCase):
         pd.DataFrame({"id": ["e", "f", "g"], "year": [2013] * 3,
                       "title": ["title"] * 3, "abstract": ["abstract"] * 3}).to_csv(negative, index=False)
         with patch("builtins.__import__", side_effect=self.no_ml_imports):
-            with self.assertRaisesRegex(ValueError, "2 valid 2013–2025 papers"):
+            with self.assertRaisesRegex(ValueError, "2 valid 2013-01-01 to 2025-12-31 papers"):
                 validation.run_validation(self.output, positive_csv=positive, negative_csv=negative,
                                           n_positive=1, n_negative=1, run_inference=True)
 

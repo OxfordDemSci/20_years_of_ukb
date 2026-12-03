@@ -45,8 +45,8 @@ def export_content_tables(data, registry):
     for name, frame in tables.items():
         registry.save_table(frame, name)
     registry.save_text(
-        "The content analysis includes publications dated 1 January 2013 through "
-        "31 December 2025, inclusive, from the canonical Showcase+ corpus. "
+        f"The content analysis includes publications dated {ANALYSIS_START_DATE.date()} through "
+        f"{ANALYSIS_END_DATE.date()}, inclusive, from the canonical Showcase+ corpus. "
         "Missing dates may be resolved using publication year; contradictory or "
         "out-of-window dates are excluded by the shared analysis-window filter. "
         "Duplicate paper-category pairs are removed. FOR Level 4 composition uses "

@@ -197,6 +197,20 @@ def resolve_counts_dir(default) -> Path:
     return Path(os.environ.get("UKB_FOR_COUNTS_DIR", default)).expanduser()
 
 
+def reference_window(counts_dir, *, first_year=2015):
+    """Whole calendar years measured by the reference extract and requested for analysis."""
+    from .shared_analysis_window import FIRST_FULL_YEAR, LAST_FULL_YEAR
+
+    lo, hi = max(first_year, FIRST_FULL_YEAR), LAST_FULL_YEAR
+    totals = Path(counts_dir) / "api_year_totals.for.csv"
+    if totals.is_file():
+        years = pd.read_csv(totals, usecols=["year"]).year.dropna()
+        lo, hi = max(lo, int(years.min())), min(hi, int(years.max()))
+    if lo > hi:
+        raise ValueError(f"The selected dates contain no complete reference years from {first_year} onward.")
+    return lo, hi
+
+
 def citation_basis() -> str:
     """How 03 scores a UK Biobank paper's citations (A4 option A): `own` by default — the
     canonical record's own times_cited, the unit the field baselines count (one Dimensions

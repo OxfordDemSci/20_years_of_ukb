@@ -618,7 +618,7 @@ def _linked_paper_ids(frame: pd.DataFrame, corpus_ids: set[str],
 def linked_papers(corpus: pd.DataFrame, stream: str, pull: pd.DataFrame) -> tuple[set, str]:
     """Papers linked to eligible outcomes, preferring the wider publication index.
 
-    ``load_corpus`` has already removed links to outcomes outside 2013–2025 or with
+    ``load_corpus`` has already removed links to outcomes outside {YEAR_MIN}–{YEAR_MAX} or with
     unknown dates. Descriptive patent panels use the separate detailed pull. For
     narrow corpus exports without reverse linkage, the filtered artefact pull is
     the fallback. Return the linked paper IDs and their inventory provenance.
@@ -626,7 +626,7 @@ def linked_papers(corpus: pd.DataFrame, stream: str, pull: pd.DataFrame) -> tupl
     column = LINKED_ID_COLUMNS.get(stream)
     if column and column in corpus.columns:
         linked = corpus.loc[corpus[column].apply(lambda v: bool(_lst(v))), "id"]
-        return set(linked), "Dimensions publication index, outcomes in 2013–2025"
+        return set(linked), f"Dimensions publication index, outcomes in {YEAR_MIN}–{YEAR_MAX}"
     return _linked_paper_ids(pull, set(corpus["id"])), "artefact pull"
 
 
@@ -2499,15 +2499,15 @@ MAIN_CAPTION = {
     "A": "Cumulative UK Biobank publications linked to patents, trials or policy documents, "
          "with news mentions, or with company affiliations, dated by publication year "
          "(log scale). Patent, trial and policy links use Dimensions' publication index, "
-         "restricted to outcomes published or started between 1 January 2013 and 31 December 2025.",
+         "restricted to outcomes published or started within the configured analysis window.",
     "B": "Legal status of citing patent records from the corpus's endpoint block, by patent "
-         "publication year (2013-2025). Bar labels show annual totals, including records lacking "
+         f"publication year ({YEAR_MIN}-{YEAR_MAX}). Bar labels show annual totals, including records lacking "
          "legal status, shown as Unknown (hatched). Unlike A, this panel counts patents rather "
          "than distinct linked publications.",
-    "C": "Citing clinical trials by start year and study type, covering each year from 2013 to 2025.",
+    "C": f"Citing clinical trials by start year and study type, covering each year from {YEAR_MIN} to {YEAR_MAX}.",
     "D": "Share of each year's publications with at least one collaborator in each "
          "non-academic sector.",
-    "E": "Altmetric Attention Score versus news and policy mentions for 2013-2025 publications "
+    "E": f"Altmetric Attention Score versus news and policy mentions for {YEAR_MIN}-{YEAR_MAX} publications "
          "with positive values on both axes. Both axes are logarithmic; each uniform small point "
          "is a publication. Counts are source-snapshot totals. Upper callouts identify the two "
          "most-mentioned publications. News and policy activity contribute to the score, "

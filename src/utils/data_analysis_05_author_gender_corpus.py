@@ -1353,8 +1353,11 @@ def missing_summary(counts: pd.DataFrame, totals: pd.DataFrame, level: str = "L2
 
 def load_results(out_dir) -> Dict[str, pd.DataFrame]:
     out = Path(out_dir)
-    return {name: pd.read_parquet(out / f"gender_field_{name}.parquet")
-            for name in ("counts", "papers", "totals", "coverage")}
+    result = {}
+    for name in ("counts", "papers", "totals", "coverage"):
+        table = pd.read_parquet(out / f"gender_field_{name}.parquet")
+        result[name] = filter_analysis_window(table) if "year" in table else table
+    return result
 
 
 # =============================================================================

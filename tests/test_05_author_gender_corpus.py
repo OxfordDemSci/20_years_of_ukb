@@ -470,13 +470,18 @@ class ParityWith05Test(unittest.TestCase):
     def test_gender_by_field(self):
         from utils import data_analysis_05_author_characteristics as A
 
-        # The chain counts every record of the file; parity is about the counting code.
+        # The chain reads every physical row. Match the notebook's record cohort
+        # before both its identity resolution and its counts (version-only rows exist).
         _, papers = A.load_author_papers(unit="records")
         auth, _, institutions, countries = A.build_authorship_tables(papers)
         expected = A.build_gender_tables(auth, countries, institutions)[2]
         expected = expected.set_index("for_l2")[["Female", "Male", "Unknown"]].astype(int)
         with tempfile.TemporaryDirectory() as tmp:
-            counts = run_chain([str(P.SHOWCASE_PLUS)], Path(tmp), buckets=4,
+            path = Path(tmp) / "eligible.parquet"
+            columns = ["id", "year", "date", "type", "authors", "category_for_2020"]
+            source = pd.read_parquet(P.SHOWCASE_PLUS, columns=columns)
+            source[source.id.isin(papers.id)].to_parquet(path, index=False)
+            counts = run_chain([str(path)], Path(tmp), buckets=4,
                                first_year=A.FIRST_YEAR)
         got = (counts[counts.level == "L2"].groupby(["label", "gender"]).n_authorships.sum()
                .unstack(fill_value=0)[["Female", "Male", "Unknown"]])

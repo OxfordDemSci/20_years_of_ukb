@@ -1081,6 +1081,10 @@ def load_style(notebook, path=None, activate=True) -> dict:
         raise KeyError(f"style.notebooks.{notebook} overrides base-only key(s) {illegal}; "
                        "typography, strokes and figure sizes are set once in style.base (D55)")
     style = {**(cfg.get("base") or {}), **section}
+    savedir = Path(style["savedir"])
+    if savedir.parts[:1] == ("output",):
+        from .shared_paths import OUTPUT
+        style["savedir"] = str(OUTPUT.joinpath(*savedir.parts[1:]))
 
     colors = list(style.get("colors") or [])
     style["colors"] = colors

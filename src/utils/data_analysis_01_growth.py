@@ -18,7 +18,7 @@ from matplotlib.patches import Rectangle
 from .shared_showcase import analysis_unit, load_showcase
 from .shared_analysis_window import (
     ANALYSIS_START_DATE, ANALYSIS_START_YEAR, ANALYSIS_END_DATE, ANALYSIS_END_YEAR,
-    filter_analysis_window,
+    FIRST_FULL_YEAR, LAST_FULL_YEAR, filter_analysis_window,
 )
 from .shared_style import compact_count as shared_compact_count
 from .shared_style import font_size, stroke, figsize as project_figsize, neutral
@@ -199,14 +199,19 @@ def restrict_endpoint_dates(papers, endpoint_specs=ENDPOINT_SPECS):
         ids_out, dates_out = [], []
         omitted = 0
         record_ids = papers.get(f"{key}__id", papers[spec["id_col"]])
+        values = papers[spec["event_col"]].explode().dropna().drop_duplicates()
+        events = pd.DataFrame({"raw": values, "year": values.map(_to_event_year)})
+        # A year by itself cannot place an event before a mid-year cutoff.
+        year_only = pd.to_numeric(values, errors="coerce").notna()
+        events["date"] = values.mask(year_only)
+        eligible_dates = set(filter_analysis_window(events)["raw"])
         for ids, records, dates in zip(papers[spec["id_col"]], record_ids, papers[spec["event_col"]]):
             if len(records) != len(dates):
                 raise ValueError(f"Cannot date-filter {key}: record-ID and event-date arrays differ in length.")
             # linked_ids can contain unresolved IDs absent from the record arrays.
             # Join by actual record ID rather than shifting dates onto another link.
             date_by_id = dict(zip(records, dates))
-            keep = [entity_id for entity_id in ids
-                    if ANALYSIS_START_YEAR <= _to_event_year(date_by_id.get(entity_id)) <= ANALYSIS_END_YEAR]
+            keep = [entity_id for entity_id in ids if date_by_id.get(entity_id) in eligible_dates]
             ids_out.append(keep)
             dates_out.append([date_by_id[entity_id] for entity_id in keep])
             omitted += len(ids) - len(keep)
@@ -302,7 +307,7 @@ def build_quality_audit(papers, endpoint_audits, data_cutoff):
         & papers["publication_date"].dt.year.ne(papers["year"])
     )
     rows = [
-        {"check": "input_rows", "value": len(papers), "interpretation": "Records within the 2013–2025 analysis window"},
+        {"check": "input_rows", "value": len(papers), "interpretation": f"Records within the {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR} analysis window"},
         {"check": "source_rows", "value": papers.attrs.get("source_record_count", len(papers)),
          "interpretation": "Unfiltered source inventory; not the analytical denominator"},
         {
@@ -356,7 +361,7 @@ def build_quality_audit(papers, endpoint_audits, data_cutoff):
     )
     rows.extend(
         {"check": f"{key}_links_excluded_by_event_date", "value": value,
-         "interpretation": "Event outside 2013–2025 or event date unknown"}
+         "interpretation": f"Event outside {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR} or event date unknown"}
         for key, value in papers.attrs.get("endpoint_links_excluded_by_date", {}).items()
     )
     return pd.DataFrame(rows)
@@ -390,6 +395,8 @@ def build_annual_outputs(
     annual["annual_papers"] = grouped.size().reindex(years, fill_value=0)
     annual["cumulative_papers"] = annual["annual_papers"].cumsum()
     annual["yoy_publication_growth_pct"] = annual["annual_papers"].pct_change().mul(100)
+    comparable = (years > FIRST_FULL_YEAR) & (years <= LAST_FULL_YEAR)
+    annual.loc[~comparable, "yoy_publication_growth_pct"] = np.nan
     annual["annual_cross_sector_papers"] = annual_sum("cross_sector_collaboration")
     annual["cumulative_cross_sector_papers"] = annual[
         "annual_cross_sector_papers"
@@ -493,6 +500,9 @@ def top_share(values, fraction=0.01):
 
 def growth_statistics(annual, baseline, latest):
     previous = latest - 1
+    if latest <= baseline:
+        return dict(previous=previous, latest_growth=np.nan, cagr=np.nan,
+                    loglinear_growth=np.nan, loglinear_r2=np.nan, doubling_years=np.nan)
     latest_growth = annual.loc[latest, "annual_papers"] / annual.loc[
         previous, "annual_papers"
     ] - 1
@@ -586,15 +596,15 @@ def headline_summary(
     ).iloc[0, 1]
     rows = [
         {
-            "metric": "All source records",
+            "metric": "All source units before date filtering",
             "value": f"{papers.attrs.get('source_record_count', len(papers)):,}",
-            "definition": "Unfiltered source inventory; excluded records are not analysed",
+            "definition": "Count after applying the selected publication unit, before applying dates",
         },
         {
-            "metric": "Papers in complete years",
+            "metric": "Papers in analysis window",
             "value": f"{len(complete):,}",
             "definition": (
-                f"Unique papers published {first_year}\N{EN DASH}{latest}"
+                f"Unique papers published within the selected dates, through {data_cutoff.date()}"
             ),
         },
         {
@@ -961,10 +971,10 @@ def validate_growth_analysis(
     add(
         "corpus",
         "complete_year_corpus_ends_as_specified",
-        complete_after_window == 0 and int(complete["year"].max()) == last_complete_year,
+        complete_after_window == 0,
         f"{first_year}-{int(complete['year'].max())}",
         f"{first_year}-{last_complete_year}",
-        "Primary estimates must exclude the provisional publication year.",
+        "All eligible publication years fall within the configured dates.",
     )
     add(
         "corpus",
@@ -1118,7 +1128,7 @@ def growth_period_summary(annual, complete, phase_windows):
         elapsed_years = end_year - start_year
         cagr_pct = (
             ((last_output / first_output) ** (1 / elapsed_years) - 1) * 100
-            if elapsed_years and first_output > 0
+            if elapsed_years and first_output > 0 and FIRST_FULL_YEAR <= start_year <= end_year <= LAST_FULL_YEAR
             else np.nan
         )
         phase_papers = int(annual.loc[start_year:end_year, "annual_papers"].sum())
@@ -1285,7 +1295,7 @@ class GrowthPlotter:
     def format_year_axis(self, ax):
         ticks = [
             year
-            for year in [2013, 2016, 2019, 2022, 2025]
+            for year in range(ANALYSIS_END_YEAR, ANALYSIS_START_YEAR - 1, -3)
             if year in self.years
         ]
         ax.set_xlim(self.first_year, self.last_complete_year + 0.35)
@@ -1511,9 +1521,10 @@ def plot_growth_and_reach(
     ax_annual.set_ylim(0, annual["annual_papers"].max() * 1.20)
     plotter.format_year_axis(ax_annual)
     # The bars are 0.78 wide, so the shared year axis (+0.35) clips the 2025 bar's edge.
-    ax_annual.set_xlim(right=latest + 0.5)
+    ax_annual.set_xlim(right=years.max() + 0.5)
     ax_annual.set_xlabel("")
-    ax_annual.set_xticks([2013, 2018, 2021, 2025])
+    ax_annual.set_xticks(sorted({plotter.first_year, years.max(), latest, baseline,
+                                 *[y for y in (2021,) if plotter.first_year <= y <= latest]}))
     plotter.panel_label(ax_annual, "B", y=1.13, in_layout=False)
     ax_annual.text(
         0.04,
@@ -1792,7 +1803,7 @@ def plot_annual_growth_supplement(
         plotter.panel_label(ax, label, x=-0.10, y=1.16)
         plotter.format_year_axis(ax)
     axes[2].set_xlim(baseline - 0.5, last_complete_year + 0.5)
-    axes[2].set_xticks([2018, 2020, 2022, 2024])
+    axes[2].set_xticks(range(baseline, last_complete_year + 1, 2))
     return fig
 
 

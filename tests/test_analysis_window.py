@@ -1,3 +1,5 @@
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -9,6 +11,24 @@ from utils.shared_analysis_window import filter_analysis_window
 
 
 class AnalysisWindowTests(unittest.TestCase):
+    def test_partial_window_and_scoped_outputs_in_a_new_kernel(self):
+        root = Path(__file__).resolve().parents[1]
+        env = dict(os.environ, PYTHONPATH=str(root / "src"),
+                   UKB_ANALYSIS_START_DATE="2013-01-01", UKB_ANALYSIS_END_DATE="2026-12-01")
+        code = """
+import pandas as pd
+from utils.shared_analysis_window import filter_analysis_window
+from utils import shared_paths as paths
+from utils.shared_style import load_style
+data = pd.DataFrame({'year': [2026]*6 + [2025], 'date': [
+    '2026-12-01', '2026-12-02', None, '2026', '2026-12', '2026-11', None]})
+assert list(filter_analysis_window(data).index) == [0, 5, 6]
+assert paths.OUTPUT.name == '2013-01-01_through_2026-12-01'
+assert paths.TABLE_NON_ACADEMIC.is_relative_to(paths.OUTPUT)
+assert str(load_style('01_growth')['savedir']).startswith(str(paths.OUTPUT) + '/')
+"""
+        subprocess.run([sys.executable, "-c", code], env=env, cwd=root, check=True)
+
     def test_inclusive_first_and_final_days_and_outside_records(self):
         frame = pd.DataFrame({
             "id": ["too_early", "first_day", "last_day", "new_year", "later"],

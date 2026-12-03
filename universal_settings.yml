@@ -24,6 +24,10 @@
 # `formats` lists the file extensions savefig writes.
 # =============================================================================
 
+analysis_window:
+  start_date: "2013-01-01"
+  end_date: "2025-12-31"
+
 style:
 
   # ---------------------------------------------------------------- shared base

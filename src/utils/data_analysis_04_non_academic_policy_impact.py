@@ -42,7 +42,7 @@ import pandas as pd
 
 from utils import data_analysis_04_non_academic_policy_detail as PD
 from utils import shared_paths as P
-from utils.shared_analysis_window import ANALYSIS_END_YEAR, filter_analysis_window
+from utils.shared_analysis_window import ANALYSIS_END_YEAR, FIRST_FULL_YEAR, LAST_FULL_YEAR, filter_analysis_window
 from utils.shared_for import split_for_levels
 
 # =============================================================================
@@ -112,7 +112,7 @@ UK_HEALTH_FUNDER = (r"national institute for health (and care )?research|departm
                     r"health and care research wales|public health agency|\bnhs\b")
 
 #: Paper years the uptake model uses: two full calendar years of exposure before 2025 ends.
-MODEL_YEARS = (2013, 2023)
+MODEL_YEARS = (FIRST_FULL_YEAR, LAST_FULL_YEAR - 2)
 #: Early years pooled into one fixed effect (few papers, near-zero events).
 POOL_BEFORE = 2016
 #: A FoR L2 division gets its own indicator in the model when it holds this many papers.
@@ -681,7 +681,7 @@ def figure_determinants(odds: dict, funnel: pd.DataFrame, style=None, name="poli
         "of being cited by a policy-genre document on characteristics fixed at publication (model 1) "
         "and with news attention and field citation ratio added (model 2); publication-year fixed "
         "effects and FoR division indicators included but not shown; HC1 95% intervals; papers "
-        "2013–2023. (B) Papers per 1,000 reaching each policy stage, the 15 largest FoR L4 fields "
+        f"{MODEL_YEARS[0]}–{MODEL_YEARS[1]}. (B) Papers per 1,000 reaching each policy stage, the 15 largest FoR L4 fields "
         "(whole counts)."
     )
     return fig, S.savefig(fig, name, style=style, caption=caption)
@@ -1155,7 +1155,7 @@ def figure_covid_pickup(pickup: pd.DataFrame, by_year: pd.DataFrame, where: pd.D
 
     S.label_panels(axes, "ABCD", style)
     caption = (
-        "UK Biobank COVID-19 research in policy. (A) UK Biobank COVID-19 papers (2020–2025) and how many "
+        f"UK Biobank COVID-19 research in policy. (A) UK Biobank COVID-19 papers (2020–{ANALYSIS_END_YEAR}) and how many "
         "were cited by policy. (B) Policy-genre documents (one per family per year) citing a UK Biobank "
         "COVID-19 paper, by year of issue and publisher region. (C) The same documents (one per family) "
         "by region and genre. (D) Policy documents citing each COVID-19 theme (title keyword rules); "

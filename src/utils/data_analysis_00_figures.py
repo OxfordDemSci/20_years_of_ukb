@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize
 from matplotlib.ticker import FuncFormatter, MaxNLocator, PercentFormatter
 import numpy as np
+from .shared_analysis_window import ANALYSIS_START_YEAR, ANALYSIS_END_YEAR, WINDOW_LABEL
 
 from .shared_style import (
     PNG_DPI, black_legend, figure_colormap,
@@ -59,8 +60,8 @@ def _axis(ax, letter, *, grid="both"):
 
 def _years(ax, style=None):
     style = load_style("00_dataset", activate=False) if style is None else style
-    ax.set_xlim(2012.7, 2025.3)
-    ax.set_xticks([2013, 2016, 2019, 2022, 2025])
+    ax.set_xlim(ANALYSIS_START_YEAR - .3, ANALYSIS_END_YEAR + .3)
+    ax.set_xticks(list(range(ANALYSIS_END_YEAR, ANALYSIS_START_YEAR - 1, -3))[::-1])
     ax.set_xlabel("Publication year", fontsize=style["label_fs"])
 
 
@@ -152,7 +153,7 @@ def plot_candidate_agreement(model_summary, vote_distribution, agreement_matrix,
     _axis(ax, "C", grid=None)
 
     # Missing years remain gaps, not artificial zeros or interpolated observations.
-    series = yearly.set_index("year_int").reindex(range(2013, 2026))
+    series = yearly.set_index("year_int").reindex(range(ANALYSIS_START_YEAR, ANALYSIS_END_YEAR + 1))
     ax = axes[1, 0]
     for key, color, label in zip(
             ("three_model_TRUE_agreement", "rest_NOT_three_model_TRUE_agreement"),
@@ -235,8 +236,8 @@ def plot_candidate_text(category_summary, tfidf_terms):
 
 def plot_semantic_diagnostics(data):
     """Show the same cached projection by consensus group and publication year."""
-    if not data.year_int.between(2013, 2025).all():
-        raise ValueError("Semantic coordinates must describe the 2013–2025 analysis window.")
+    if not data.year_int.between(ANALYSIS_START_YEAR, ANALYSIS_END_YEAR).all():
+        raise ValueError(f"Semantic coordinates must describe the {WINDOW_LABEL} analysis window.")
     style = load_style("00_dataset")
     fig, axes = plt.subplots(1, 2, figsize=project_figsize("wide"), sharex=True, sharey=True, layout="constrained")
     fig.get_layout_engine().set(w_pad=.12, h_pad=.1, wspace=.10)
@@ -247,9 +248,9 @@ def plot_semantic_diagnostics(data):
     black_legend(axes[0], style, loc="lower right", fontsize=font_size("legend"),
                  handlelength=1, handletextpad=.4, borderpad=.4, labelspacing=.5)
     points = axes[1].scatter(data.semantic_x, data.semantic_y, c=data.year_int.astype(int),
-                             norm=Normalize(2013, 2025), cmap=figure_colormap(),
+                             norm=Normalize(ANALYSIS_START_YEAR, ANALYSIS_END_YEAR), cmap=figure_colormap(),
                              s=9, alpha=.8, linewidths=0, rasterized=True)
-    cbar = fig.colorbar(points, ax=axes[1], pad=.02, fraction=.04, ticks=[2013, 2016, 2019, 2022, 2025])
+    cbar = fig.colorbar(points, ax=axes[1], pad=.02, fraction=.04, ticks=list(range(ANALYSIS_END_YEAR, ANALYSIS_START_YEAR - 1, -3))[::-1])
     style_colorbar(cbar, "Publication year")
     for ax, title in zip(axes, ("A", "B")):
         ax.set(xlabel="Embedding principal component 1", ylabel="Embedding principal component 2")
@@ -272,7 +273,7 @@ def plot_consensus_validation(model_summary, yearly, category_summary):
         style_axis(ax, style, grid_axis=grid_axis,
                    grid_kws={"which": "major", "log": True})
         ax.minorticks_off()
-    series = yearly.set_index("year_int").reindex(range(2013, 2026))
+    series = yearly.set_index("year_int").reindex(range(ANALYSIS_START_YEAR, ANALYSIS_END_YEAR + 1))
 
     ax = axes[0]
     for model, color, label in zip(model_summary.model, MODEL_COLORS, model_summary.display_name):
@@ -319,7 +320,7 @@ def plot_consensus_validation(model_summary, yearly, category_summary):
 def consensus_validation_caption(count):
     """Caption for the three-panel figure, independent of semantic-cache availability."""
     return (
-        f"Three-model consensus and candidate characteristics, 2013–2025 (n={count:,} candidates). "
+        f"Three-model consensus and candidate characteristics, {WINDOW_LABEL} (n={count:,} candidates). "
         "A, Annual TRUE predictions from Qwen, Llama3-8B and Mistral-7B. "
         "B, Annual numbers with unanimous TRUE predictions versus all other candidates "
         "(log scale; zero counts are omitted and missing years left blank). "
@@ -384,7 +385,7 @@ def render_agreement_figures(*, model_summary, vote_distribution, agreement_matr
 
     count = int(vote_distribution.n_candidates.sum())
     caption = (
-        f"Candidate identification and three-model agreement, 2013–2025 (n={count:,} candidates). "
+        f"Candidate identification and three-model agreement, {WINDOW_LABEL} (n={count:,} candidates). "
         "A, TRUE prediction rate among parsed responses and parsing rate among all candidates. "
         "B, Number of TRUE predictions across the three models; an unparsed response is not a TRUE vote. "
         "C, Pairwise agreement among candidates with parsed labels from both models. "
@@ -398,7 +399,7 @@ def render_agreement_figures(*, model_summary, vote_distribution, agreement_matr
                     figure_dir, "00_01_figure_candidate_agreement", caption, show=show_figures)
     sizes = tfidf_data.binary_split.value_counts()
     caption = (
-        "Text characteristics of candidate publications, 2013–2025. "
+        f"Text characteristics of candidate publications, {WINDOW_LABEL}. "
         "A, Prevalence of explicit UK Biobank mentions and prespecified keyword cues in titles or abstracts, "
         "comparing unanimous three-model TRUE predictions with all other candidates. Cues are not mutually exclusive. "
         "B,C, Up to 25 terms or bigrams with the largest positive mean TF-IDF differences for each group; "
@@ -415,7 +416,7 @@ def render_agreement_figures(*, model_summary, vote_distribution, agreement_matr
         if not np.isfinite(silhouette):
             raise ValueError("The semantic silhouette index must be finite.")
         caption = (
-            f"Semantic diagnostics of candidate publications, 2013–2025 (n={len(semantic_data):,}). "
+            f"Semantic diagnostics of candidate publications, {WINDOW_LABEL} (n={len(semantic_data):,}). "
             f"A,B, The same two-dimensional principal-component projection of {method} representations, "
             "coloured by three-model consensus group (A) and publication year (B). "
             f"The cosine silhouette index in the full representation is {silhouette:.3f}; "
@@ -431,7 +432,7 @@ def render_agreement_figures(*, model_summary, vote_distribution, agreement_matr
                           figure_dir, stem, caption, show=show_figures))
     if group_distribution is not None:
         caption = (
-            f"Three-model consensus categories, 2013–2025 (n={count:,} candidates). "
+            f"Three-model consensus categories, {WINDOW_LABEL} (n={count:,} candidates). "
             "Counts and percentages describe mutually exclusive groups of candidate publications. "
             "Unanimous TRUE and FALSE require three parsed predictions. One or two TRUE predictions "
             "may coexist with FALSE or unparsed responses. Candidates without a TRUE prediction are "

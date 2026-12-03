@@ -17,7 +17,7 @@ def _integer(value, name):
     return int(value)
 
 
-def category_growth_table(data, baseline_year=2018, end_year=2025, min_baseline_papers=10):
+def category_growth_table(data, baseline_year=2018, end_year=ANALYSIS_END_YEAR, min_baseline_papers=10):
     """All categories, with whole-paper growth and the figures' composition shares.
 
     Missing classification years are unknown; a zero for an individual category
@@ -27,7 +27,7 @@ def category_growth_table(data, baseline_year=2018, end_year=2025, min_baseline_
     end = _integer(end_year, "end_year")
     minimum = _integer(min_baseline_papers, "min_baseline_papers")
     if not ANALYSIS_START_YEAR <= start < end <= ANALYSIS_END_YEAR:
-        raise ValueError("Growth years must be ordered within the 2013–2025 analysis window.")
+        raise ValueError(f"Growth years must be ordered within the {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR} analysis window.")
     if minimum < 1:
         raise ValueError("min_baseline_papers must be positive.")
     rows = []
@@ -108,7 +108,7 @@ def rank_growth_tables(all_rows, top_n=20):
     return tables
 
 
-def growth_display_table(rows, baseline_year=2018, end_year=2025):
+def growth_display_table(rows, baseline_year=2018, end_year=ANALYSIS_END_YEAR):
     """Compact manuscript view; complete precision and recent counts stay in CSV."""
     columns = {
         "display_label": "Category", "rank": "Rank",
@@ -129,7 +129,7 @@ def growth_display_table(rows, baseline_year=2018, end_year=2025):
 
 def growth_notes(baseline_year, end_year, min_baseline_papers):
     return [
-        f"Publications are restricted to 2013–2025. Relative growth compares {baseline_year} with {end_year}; "
+        f"Publications are restricted to {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR}. Relative growth compares {baseline_year} with {end_year}; "
         f"CAGR = 100 × [(papers in {end_year} / papers in {baseline_year})^(1/{end_year-baseline_year}) − 1]. "
         f"The recent-growth column compares {end_year-1} with {end_year}.",
         f"Fastest-growth rankings require at least {min_baseline_papers} distinct papers in the baseline year "
@@ -149,7 +149,7 @@ def growth_notes(baseline_year, end_year, min_baseline_papers):
     ]
 
 
-def export_growth_tables(data, registry, *, baseline_year=2018, end_year=2025,
+def export_growth_tables(data, registry, *, baseline_year=2018, end_year=ANALYSIS_END_YEAR,
                          min_baseline_papers=10, top_n=20):
     """CSV, editable Word and Excel exports, using already-computed category data."""
     all_rows = category_growth_table(data, baseline_year, end_year, min_baseline_papers)

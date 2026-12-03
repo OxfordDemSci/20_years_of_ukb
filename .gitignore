@@ -175,6 +175,7 @@ cython_debug/
 scibert_consensus
 file/*
 # Keep data documentation while ignoring generated and downloaded data files.
+/ukb_analysis_inputs_*/
 data/**
 !data/**/
 !data/**/*.md

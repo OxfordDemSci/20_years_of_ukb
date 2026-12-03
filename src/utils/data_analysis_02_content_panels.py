@@ -15,6 +15,7 @@ the project palette, and PNG (500 dpi) / PDF output only.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +25,7 @@ from utils import shared_for as F
 from utils import shared_paths as P
 from utils import shared_rcdc as RCDC
 from utils.shared_showcase import analysis_unit, item_names, load_showcase
-from utils.shared_analysis_window import ANALYSIS_START_YEAR, ANALYSIS_END_YEAR, filter_analysis_window
+from utils.shared_analysis_window import ANALYSIS_START_YEAR, ANALYSIS_END_YEAR, WINDOW_NAME, filter_analysis_window
 from utils.data_analysis_02_content_window import require_topic_window_provenance
 
 # =============================================================================
@@ -216,6 +217,7 @@ TOPIC_SOURCES = (
     P.OUTPUT / "bertopic" / "showcase_plus_id_topics.csv",
     P.OUTPUT / "bertopic" / "tables" / "bertopic_document_topic_assignments.csv",
     P.OUTPUT / "bertopic" / "tables" / "showcase_plus_id_topics.csv",
+    P.FROZEN_TOPIC_ASSIGNMENTS,
     P.TOPIC_ASSIGNMENTS,                                        # id, topics
     P.CONTENT / "bertopic_document_topic_assignments.csv",      # id, year, topic, topics
     P.ACADEMIC_IMPACT / "bertopic" / "tables" / "bertopic_document_topic_assignments.csv",
@@ -282,7 +284,7 @@ def load_topic_year_matrix(corpus: pd.DataFrame, topic_results=None):
         if not Path(path).exists():
             continue
         # Filtering exported rows cannot correct a different model training window.
-        require_topic_window_provenance(path)
+        provenance = require_topic_window_provenance(path)
         frame = pd.read_csv(path)
         columns = set(frame.columns)
 
@@ -299,12 +301,19 @@ def load_topic_year_matrix(corpus: pd.DataFrame, topic_results=None):
             # output carries stale year metadata. Training provenance is checked above.
             long["id"] = long["id"].astype(str)
             dated = corpus[["id", "year"]].copy()
+            frozen = Path(path).resolve() == P.FROZEN_TOPIC_ASSIGNMENTS.resolve()
+            if frozen:
+                # An ID can survive a publication-year correction across snapshots.
+                dated = dated[dated["year"].between(provenance["training_min_year"],
+                                                    provenance["training_max_year"])]
             dated["id"] = dated["id"].astype(str)
             long = long.merge(dated, on="id", how="inner",
                               validate="one_to_one")
             long = long[~long["topics"].astype(str).str.strip().str.lower().isin(
                 ("outlier", "-1", "-1.0"))]
             if long.empty:
+                if frozen:
+                    return None, Path(path), None
                 raise ValueError(f"Topic results have no assigned papers in the analysis corpus: {path}")
             long["topic_label"] = long["topics"].map(_topic_label)
             long["year"] = pd.to_numeric(long["year"], errors="coerce")
@@ -321,7 +330,8 @@ def _topics_block(corpus: pd.DataFrame, topic_results=None) -> dict:
     """The topic row's block, or a `available=False` stub carrying why it is empty."""
     loaded, source, _ = load_topic_year_matrix(corpus, topic_results=topic_results)
     if loaded is None:
-        return {"available": False, "note": TOPIC_MISSING_NOTE, "source": None,
+        note = "The frozen model has no assignments in the selected years." if source else TOPIC_MISSING_NOTE
+        return {"available": False, "note": note, "source": None,
                 "searched": [P.raw_path(p) for p in TOPIC_SOURCES]}
 
     block = _flow_block(loaded, "topic_label", "topics")
@@ -1004,6 +1014,10 @@ def load_topic_diagnostics(D):
     if not all(path.is_file() and path.with_suffix(".analysis_window.json").is_file()
                for path in paths.values()):
         return None
+    if source.resolve() == P.FROZEN_TOPIC_ASSIGNMENTS.resolve():
+        meta = json.loads(source.with_suffix(".analysis_window.json").read_text())
+        if f"{meta['analysis_start_date']}_through_{meta['analysis_end_date']}" != WINDOW_NAME:
+            return None
     for path in paths.values():
         require_topic_window_provenance(path)
     return {key: pd.read_csv(path) for key, path in paths.items()}

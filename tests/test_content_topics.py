@@ -42,6 +42,7 @@ class ContentTopicWorkflowTests(unittest.TestCase):
         self.folder = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         for name, value in {
             "OUTPUT": self.folder / "output", "CONTENT": self.folder / "content",
+            "FROZEN_TOPIC_ASSIGNMENTS": self.folder / "frozen" / "showcase_plus_id_topics.csv",
             "TOPIC_ASSIGNMENTS": self.folder / "content" / "showcase_plus_id_topics.csv",
             "ACADEMIC_IMPACT": self.folder / "academic_impact",
         }.items():

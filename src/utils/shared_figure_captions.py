@@ -1,6 +1,7 @@
 """Suggested notebook captions, kept separate from exported figure artwork."""
 
 from pathlib import Path
+from .shared_analysis_window import FIRST_FULL_YEAR, LAST_FULL_YEAR, WINDOW_LABEL
 
 
 CLINICAL_CAPTIONS = {
@@ -59,24 +60,26 @@ def panel_caption(parts):
 def growth_captions(first_year, last_year, snapshot_date):
     """Captions for the three growth figures, displayed rather than saved as files."""
     FIRST_YEAR, LAST_COMPLETE_YEAR, DATA_SNAPSHOT_DATE = first_year, last_year, snapshot_date
+    comparison_end = max(first_year, LAST_FULL_YEAR)
+    baseline = min(comparison_end, max(FIRST_FULL_YEAR, min(2018, comparison_end - 1)))
     main_caption = (
         f"Figure 2 | Growth and reach of UK Biobank research, {FIRST_YEAR}–{LAST_COMPLETE_YEAR}. "
         "(A) Cumulative unique publications; inset curves show cumulative publications linked "
         "to patents, clinical trials, policy documents or datasets, with cross-sector "
         "collaboration, or with a positive aggregate Altmetric score. Cross-sector collaboration "
         "requires at least one Education organization and at least one Company, Government, "
-        "Healthcare or Nonprofit organization. (B) Annual publication output, with 2018 and 2025 "
+        f"Healthcare or Nonprofit organization. (B) Annual publication output, with {baseline} and {comparison_end} "
         "highlighted; the annotation reports compound annual growth over that interval. (C) "
         "Publications carrying each of the same six indicators per 1,000 publications across "
-        "2013–2025, shown on a logarithmic axis. (D) Directional co-occurrence among the same "
-        "six indicators across the complete-year corpus. Each off-diagonal cell is the percentage "
+        f"{WINDOW_LABEL}, shown on a logarithmic axis. (D) Directional co-occurrence among the same "
+        "six indicators across the in-window corpus. Each off-diagonal cell is the percentage "
         "of publications carrying the row indicator that also carry the column indicator; the "
         "diagonal is omitted. Row colors identify indicators consistently across A, C and D. "
         "Publications contribute once to each "
         "applicable indicator and indicators may overlap. Linked-endpoint indicators reflect links "
-        "to events dated from 1 January 2013 through 31 December 2025 and may be lower for recent cohorts because links accrue over "
+        f"to events dated from {WINDOW_LABEL} and may be lower for recent cohorts because links accrue over "
         "time. Citation and Altmetric values are snapshot measures. Records "
-        "outside 2013–2025 or without usable dates were excluded. News-specific mention counts were unavailable."
+        f"outside {WINDOW_LABEL} or without usable dates were excluded. News-specific mention counts were unavailable."
     )
 
     supplementary_1_caption = (
@@ -84,21 +87,21 @@ def growth_captions(first_year, last_year, snapshot_date):
         f"publications, {FIRST_YEAR}–{LAST_COMPLETE_YEAR}. (A) Pairwise Jaccard similarity "
         "between seven binary publication indicators: publications carrying both divided by "
         "publications carrying either. The nonredundant lower triangle is shown; "
-        "self-comparisons are omitted. (B) Percentage of complete-year publications carrying "
+        "self-comparisons are omitted. (B) Percentage of in-window publications carrying "
         "each indicator. Publications may carry multiple indicators. Publications and linked events "
-        "are restricted to 1 January 2013–31 December 2025; positive aggregate Altmetric scores "
-        f"reflect the {DATA_SNAPSHOT_DATE.strftime('%d %B %Y')} snapshot."
+        f"are restricted to {WINDOW_LABEL}; positive aggregate Altmetric scores "
+        f"reflect the {DATA_SNAPSHOT_DATE.strftime('%d %B %Y')} handoff."
     )
 
     supplementary_2_caption = (
         f"Supplementary Figure 2 | Annual growth, collaboration and reach of UK Biobank "
         f"publications, {FIRST_YEAR}–{LAST_COMPLETE_YEAR}. (A) Annual publication output. "
         "(B) Median authors per paper with the interquartile range. (C) Year-on-year growth "
-        "from 2018, with 2018 and 2025 highlighted. (D) Annual shares of cross-sector and "
+        f"from {baseline} through {LAST_COMPLETE_YEAR}. (D) Annual shares of cross-sector and "
         "international collaborations and Education–Company collaborations. (E) Annual shares "
         "with Altmetric attention, open-access status and preprint publication type. (F) Annual "
         "shares linked to grants, datasets, patents, policy documents and clinical trials, shown "
-        "on a logarithmic scale. Publications and linked events are restricted to 2013–2025. "
+        f"on a logarithmic scale. Publications and linked events are restricted to {WINDOW_LABEL}. "
         "Altmetric scores and open-access status reflect "
         "the source snapshot; recent publication cohorts may be affected by indexing, linkage "
         "and attention-accrual latency."

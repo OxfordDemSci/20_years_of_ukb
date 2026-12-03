@@ -53,8 +53,9 @@ LEIDEN_SEED = 48652
 NETWORK_LAYOUT_ITERATIONS = 100
 NETWORK_BACKBONE_REPEAT_LIMIT = 80_000
 AUTHOR_CONCENTRATION_THRESHOLDS = (1, 5, 10, 25, 50)
-IMPACT_FIRST_YEAR = ANALYSIS_START_YEAR
-IMPACT_LAST_YEAR = ANALYSIS_END_YEAR
+IMPACT_FIRST_YEAR, IMPACT_LAST_YEAR = AI.reference_window(
+    AI.resolve_counts_dir(P.FOR_COUNTS_API_RESEARCH), first_year=ANALYSIS_START_YEAR
+)
 PORTFOLIO_MIN_PAPERS = 5
 PORTFOLIO_LABEL_COUNT = 8
 VENUE_FIRST_YEAR = ANALYSIS_START_YEAR
@@ -2597,7 +2598,7 @@ def figure_captions() -> OrderedDict:
             "clipped for display only. (H) The 15 publication venues with the largest Showcase+ "
             f"citation stock among venues contributing at least {VENUE_MIN_PAPERS} papers from "
             f"{VENUE_FIRST_YEAR}-{LAST_COMPLETE_YEAR}; bar colour represents paper count. "
-            "Publications after 31 December 2025 were excluded."
+            f"Publications after {ANALYSIS_END_DATE.date()} were excluded."
         ),
         "supplementary_figure_01_caption.txt": (
             "Supplementary Figure 1 | UK Biobank-specific author productivity and impact. (A) "
@@ -2666,13 +2667,13 @@ def figure_captions() -> OrderedDict:
             "colour records author density on a logarithmic scale. (D) Distribution of unique coauthor ties by number of shared "
             "papers. (E) Rank-size distribution of non-giant connected components, with the giant-component "
             "endpoint reported separately to avoid compressing the smaller-component distribution. "
-            f"(F) Percentage of each 2025 endpoint retained after excluding papers with more than "
+            f"(F) Percentage of each {ANALYSIS_END_YEAR} endpoint retained after excluding papers with more than "
             f"{HYPERAUTHOR_THRESHOLD} resolved authors. Complete annual trajectories remain available in "
             "network_metrics_by_year.csv."
         ),
         "supplementary_figure_07_caption.txt": (
             "Supplementary Figure 7 | Female name share of UK Biobank authorships against the whole "
-            "Dimensions corpus, 2015-2025, within the Fields of Research UK Biobank publishes in. "
+            "Dimensions corpus within the available reference years, within the Fields of Research UK Biobank publishes in. "
             "(A) Share of author-paper pairs assigned to the Female name category among pairs assigned "
             "Female or Male, by FOR 2020 division, for UK Biobank (with 95% Wilson confidence intervals) "
             "and for all other Dimensions publications in the same division. (B) The same comparison "
@@ -2684,7 +2685,7 @@ def figure_captions() -> OrderedDict:
         ),
         "supplementary_figure_08_caption.txt": (
             "Supplementary Figure 8 | Female name share of UK Biobank authorships against the whole "
-            "Dimensions corpus by publication year, 2015-2025. (A) All FOR 2020 divisions UK Biobank "
+            "Dimensions corpus by publication year within the available reference years. (A) All FOR 2020 divisions UK Biobank "
             "publishes in, pooled in each arm: UK Biobank and all "
             "other Dimensions publications in those divisions. (B-G) The six FOR 2020 groups (four-digit "
             "codes) with the most UK Biobank publications, each against the rest of the corpus in the "
@@ -2698,7 +2699,7 @@ def figure_captions() -> OrderedDict:
         ),
         "supplementary_figure_09_caption.txt": (
             "Supplementary Figure 9 | Female name share of UK Biobank first authors against the whole "
-            "Dimensions corpus by publication year, 2015-2025. Same layout as Supplementary Figure 8, "
+            "Dimensions corpus by publication year within the available reference years. Same layout as Supplementary Figure 8, "
             "restricted to first authors of multi-author papers (single-author papers are excluded, as "
             "in the role tables). (A) All FOR 2020 divisions UK Biobank publishes in, pooled in each "
             "arm. (B-G) The six FOR 2020 groups (four-digit codes) with the most UK Biobank "
@@ -2711,7 +2712,7 @@ def figure_captions() -> OrderedDict:
         ),
         "supplementary_figure_10_caption.txt": (
             "Supplementary Figure 10 | Female name share of UK Biobank last authors against the whole "
-            "Dimensions corpus by publication year, 2015-2025. Same layout as Supplementary Figures 8 "
+            "Dimensions corpus by publication year within the available reference years. Same layout as Supplementary Figures 8 "
             "and 9, restricted to last authors of multi-author papers, a position often held by the "
             "senior or corresponding author (single-author papers are excluded). (A) All FOR 2020 "
             "divisions UK Biobank publishes in, pooled in each arm. (B-G) The six FOR 2020 groups "
@@ -2783,7 +2784,7 @@ def methods_text(
         "Author-characteristics analysis. The analysis used the Showcase+ all-endpoints-wide "
         f"publication parquet ({len(source):,} records at the source snapshot). Primary analyses "
         f"were restricted to complete publication years {FIRST_YEAR}-{LAST_COMPLETE_YEAR} "
-        f"({len(papers):,} papers); records outside that window, including provisional 2026 "
+        f"({len(papers):,} papers); records outside that window, including later "
         "records, were retained only for auditing. "
         "Nested author, affiliation, research-organization and Fields of Research (FOR 2020) "
         "records were parsed from their JSON representations. A tidy author-paper table was built "

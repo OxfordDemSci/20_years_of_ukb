@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from . import shared_paths as P
-from .shared_analysis_window import filter_analysis_window
+from .shared_analysis_window import ANALYSIS_START_YEAR, ANALYSIS_END_YEAR, WINDOW_LABEL, filter_analysis_window
 from .shared_style import stroke, figsize as project_figsize
 
 
@@ -151,7 +151,7 @@ def _preflight(positive, negative, n_positive, n_negative):
     for label, pool, requested, extra in zip(("Positive", "Negative"), pools, (n_positive, n_negative), (3, 2)):
         if requested is not None and len(pool) < requested + extra:
             raise ValueError(
-                f"{label} pool has {len(pool):,} valid 2013–2025 papers; "
+                f"{label} pool has {len(pool):,} valid {WINDOW_LABEL} papers; "
                 f"{requested:,} evaluation papers require {extra} additional prompt examples."
             )
     return pools
@@ -178,8 +178,8 @@ def _read_predictions(path):
     if frame["id"].isna().any() or frame["id"].eq("").any() or frame["id"].duplicated().any():
         raise ValueError(f"{path.name} must contain unique, non-empty paper IDs.")
     years = pd.to_numeric(frame["year"], errors="coerce")
-    if not (years.between(2013, 2025) & years.mod(1).eq(0)).all() or len(filter_analysis_window(frame)) != len(frame):
-        raise ValueError(f"{path.name} is incompatible with the 2013–2025 analysis window; regenerate its predictions explicitly.")
+    if not (years.between(ANALYSIS_START_YEAR, ANALYSIS_END_YEAR) & years.mod(1).eq(0)).all() or len(filter_analysis_window(frame)) != len(frame):
+        raise ValueError(f"{path.name} is incompatible with the {WINDOW_LABEL} analysis window; regenerate its predictions explicitly.")
     frame["year"] = years.astype(int)
     frame["True_label"] = _bool_column(frame["True_label"], allow_missing=False, name="True_label")
     if frame["True_label"].nunique() != 2:
@@ -285,7 +285,7 @@ def _render_performance(summary, figure_dir, *, n_papers, n_positive, show_figur
     parse = pd.to_numeric(summary["parse_rate"], errors="coerce").dropna()
     coverage = f"{100 * parse.min():.1f}–{100 * parse.max():.1f}%" if len(parse) else "unavailable"
     fig.text(.12, .072,
-             f"Evaluation: {n_papers:,} papers ({n_positive:,} positive; {n_papers - n_positive:,} negative), 2013–2025. "
+             f"Evaluation: {n_papers:,} papers ({n_positive:,} positive; {n_papers - n_positive:,} negative), {WINDOW_LABEL}. "
              f"Parse coverage: {coverage}.\n"
              "* Encoder baselines: thresholds optimised on these labels (in-sample); not held-out validation.",
              ha="left", va="bottom", fontsize=style["annot_fs"], linespacing=1.6)
@@ -442,7 +442,7 @@ def run_validation(output_dir=None, *, positive_csv=None, negative_csv=None,
                                       n_papers=len(reference), show_figures=show_figures)
     files.extend(figure_files)
     cohort_note = (f" Evaluation contains {len(reference):,} papers ({positives:,} positive and "
-                   f"{negatives:,} negative), published during 2013–2025.")
+                   f"{negatives:,} negative), published during {WINDOW_LABEL}.")
     figure_captions = {PERFORMANCE_STEM: PERFORMANCE_CAPTION + cohort_note,
                        AGREEMENT_STEM: CAPTION + cohort_note}
     action = "reused" if reused_predictions else "generated"
@@ -450,7 +450,7 @@ def run_validation(output_dir=None, *, positive_csv=None, negative_csv=None,
     print(f"[PASS] Validation: {action} six prediction tables; {len(reference):,} papers, {len(summary)} model/prompt results.")
     availability = validation_cache_status(output)
     for entry in availability["figure_status"]:
-        entry.update(status="PASS", detail=f"Rendered from six verified prediction tables ({len(reference):,} papers, 2013–2025).")
+        entry.update(status="PASS", detail=f"Rendered from six verified prediction tables ({len(reference):,} papers, {WINDOW_LABEL}).")
     return {"status": "PASS", "reason": reason, "files": files, "figure_files": figure_files,
             "figure_captions": figure_captions,
             "n_papers": len(reference), "summary": summary, "ranked": ranked, **availability}

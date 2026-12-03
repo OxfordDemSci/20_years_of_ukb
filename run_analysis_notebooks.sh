@@ -21,7 +21,9 @@ parser = argparse.ArgumentParser(
     epilog="Original notebooks are preserved. Notebook code still writes its usual figures/data, "
            "installs packages, or calls APIs where specified in the notebook.",
 )
-parser.add_argument("--list", action="store_true", help="show execution order without running")
+parser.add_argument("--list", action="store_true", help="show execution order and output directory")
+parser.add_argument("--start-date", metavar="YYYY-MM-DD", help="override analysis_window.start_date")
+parser.add_argument("--end-date", metavar="YYYY-MM-DD", help="override analysis_window.end_date")
 selection = parser.add_mutually_exclusive_group()
 selection.add_argument("--from", dest="start", metavar="FILENAME", help="start at this exact notebook filename")
 selection.add_argument("--only", nargs="+", metavar="NOTEBOOK",
@@ -31,6 +33,12 @@ parser.add_argument("--timeout", type=int, default=-1, metavar="SECONDS",
 parser.add_argument("--notebook-dir", type=Path, default=root / "src/data_analysis",
                     help="directory containing notebooks (no recursion into archives)")
 args = parser.parse_args(sys.argv[2:])
+for key in ("start_date", "end_date"):
+    if getattr(args, key) is not None:
+        os.environ["UKB_ANALYSIS_" + key.upper()] = getattr(args, key)
+sys.path.insert(0, str(root / "src"))
+from utils.shared_paths import OUTPUT
+print(f"Analysis outputs: {OUTPUT.relative_to(root)}", flush=True)
 notebooks = sorted(args.notebook_dir.resolve().glob("*.ipynb"))
 if not notebooks:
     parser.error(f"no notebooks found in {args.notebook_dir}")
@@ -62,7 +70,7 @@ except ImportError as exc:
           file=sys.stderr)
     sys.exit(2)
 
-runs = root / "output/notebook_runs"
+runs = OUTPUT / "notebook_runs"
 runs.mkdir(parents=True, exist_ok=True)
 run_dir = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=runs))
 summary = run_dir / "summary.csv"

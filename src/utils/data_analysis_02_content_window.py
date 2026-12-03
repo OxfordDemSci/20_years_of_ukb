@@ -81,10 +81,10 @@ def require_topic_window_provenance(path):
         end = pd.Timestamp(provenance["analysis_end_date"])
         training_min = int(provenance["training_min_year"])
         training_max = int(provenance["training_max_year"])
+        frozen = path.resolve() == P.FROZEN_TOPIC_ASSIGNMENTS.resolve()
         valid = (
-            start == ANALYSIS_START_DATE
-            and end == ANALYSIS_END_DATE
-            and ANALYSIS_START_YEAR <= training_min <= training_max <= ANALYSIS_END_YEAR
+            (frozen or (start == ANALYSIS_START_DATE and end == ANALYSIS_END_DATE))
+            and start.year <= training_min <= training_max <= end.year
             and int(provenance["training_documents"]) > 0
             and provenance["artifact_sha256"] == _file_hash(path)
         )
@@ -92,6 +92,7 @@ def require_topic_window_provenance(path):
         valid = False
     if not valid:
         raise ValueError(message)
+    return provenance
 
 
 def find_existing_topic_results(output_dir=None):
@@ -111,6 +112,7 @@ def find_existing_topic_results(output_dir=None):
         output_dir / "showcase_plus_id_topics.csv",
         output_dir / "tables" / "bertopic_document_topic_assignments.csv",
         output_dir / "tables" / "showcase_plus_id_topics.csv",
+        *([P.FROZEN_TOPIC_ASSIGNMENTS] if output_dir == P.OUTPUT / "bertopic" else []),
         P.TOPIC_ASSIGNMENTS,
         P.CONTENT / "bertopic_document_topic_assignments.csv",
         P.ACADEMIC_IMPACT / "bertopic" / "tables" / "bertopic_document_topic_assignments.csv",

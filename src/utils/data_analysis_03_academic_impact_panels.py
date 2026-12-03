@@ -65,7 +65,7 @@ RCDC_VIEW = "all"
 #: drop 2014 regardless. D19 considered and rejected 2014 for a rounder window. Taking
 #: the shared constant here silently widened the window to 2013 and put this module out
 #: of step with the retained author tables, which are built on 2015–2025.
-ANALYSIS_MIN, ANALYSIS_MAX = 2015, ANALYSIS_END_YEAR
+ANALYSIS_MIN, ANALYSIS_MAX = AI.reference_window(AI.resolve_counts_dir(P.FOR_COUNTS_API_RESEARCH))
 UKBB_YEAR = ANALYSIS_MIN
 
 #: How far back the BACKGROUND arm is carried. Not part of the analysis window: it exists
@@ -108,7 +108,7 @@ COHORT_BINS = [
     (ANALYSIS_MIN, 2017, f"{ANALYSIS_MIN}–2017\nfoundational entrants"),
     (2018, 2020, "2018–2020\nexpansion entrants"),
     (2021, 2023, "2021–2023\nconsolidation entrants"),
-    (2024, 2025, "2024–2025\nrecent entrants"),
+    (2024, ANALYSIS_MAX, f"2024–{ANALYSIS_MAX}\nrecent entrants"),
 ]
 COHORT_ORDER = [label for _, _, label in COHORT_BINS]
 
@@ -1176,9 +1176,9 @@ SI_CAPTIONS = {
                 "principal fields retain their colours; other fields are steel blue."),
     },
     "growth": {
-        "A": ("Compound annual growth 2021–2025 by field, UK Biobank (filled) against "
+        "A": (f"Compound annual growth {GROW_NOW[0]}–{GROW_NOW[1]} by field, UK Biobank (filled) against "
               "the same field in the whole database (hollow). Ranked on speed alone, "
-              "with floors of 5 papers in 2021 and 20 in 2025."),
+              f"with floors of 5 papers in {GROW_NOW[0]} and 20 in {GROW_NOW[1]}."),
         "B": ("The absolute trajectories those rates summarise, log scale, so the slope "
               "is the growth rate. Dashed grey is all UK Biobank papers."),
     },
@@ -1250,7 +1250,7 @@ def figure_main(D, save=True):
         (0, label_bottom - 8 * fig.dpi / 72))[1]
     ax_c.get_legend().set_bbox_to_anchor((0, legend_top, 1, 0))
     fig._ukb_caption = (
-        "Academic position of UK Biobank research, 2015-2025. (A) Within-division "
+        f"Academic position of UK Biobank research, {ANALYSIS_MIN}-{ANALYSIS_MAX}. (A) Within-division "
         "activity index versus relative mean normalised citation impact for the 16 "
         "largest eligible fields; marker area reflects publication count. The red "
         "horizontal line marks overall UK Biobank impact and the vertical line marks "
@@ -1287,7 +1287,7 @@ def figure_si_impact_map(D, save=True):
     panel_label(ax, "A")
     fig._ukb_caption = (
         "Research specialisation and citation impact of UK Biobank publications, "
-        "2015-2025, across the 25 largest fields with both measures available. "
+        f"{ANALYSIS_MIN}-{ANALYSIS_MAX}, across the 25 largest fields with both measures available. "
         "The horizontal axis compares the field's share of UK Biobank output with "
         "its reference-literature share within the same research division. The "
         "vertical axis compares mean normalised citation impact with the same-field "
@@ -1374,9 +1374,9 @@ def figure_si_growth(D, save=True):
                  bbox_to_anchor=(.55, .01), fontsize=st["legend_fs"])
     fig._ukb_caption = (
         "Growth of UK Biobank research by field. (A) Compound annual growth during "
-        "2021-2025 for UK Biobank (filled markers) and the reference literature "
+        f"{GROW_NOW[0]}-{GROW_NOW[1]} for UK Biobank (filled markers) and the reference literature "
         "(hollow markers). Fields are ranked by UK Biobank growth, requiring at least "
-        "five papers in 2021 and 20 in 2025. Filled-marker area reflects 2025 output. "
+        f"five papers in {GROW_NOW[0]} and 20 in {GROW_NOW[1]}. Filled-marker area reflects {GROW_NOW[1]} output. "
         "(B) Publication trajectories for the same fields, on a logarithmic axis. "
         "The dashed curve sums UK Biobank "
         "publication-field assignments, so papers in multiple fields contribute more "

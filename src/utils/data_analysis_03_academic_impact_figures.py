@@ -332,7 +332,7 @@ def author_cohort_profile(author_summary, author_paper, cohort_order):
         "fig3a_author_entry_cohort_contribution_raw.csv": raw.rename_axis("measure").reset_index(),
     }
     return _finish(fig, "Contributions to UK Biobank research by author-entry cohort, "
-                   "2015-2025. Authors are grouped by their first observed publication within "
+                   f"{P.ANALYSIS_MIN}-{P.ANALYSIS_MAX}. Authors are grouped by their first observed publication within "
                    "this window. Rows show each cohort's share of authors, fractional papers, "
                    "fractional citations, field-year top-decile credit and first/last-author "
                    "credit. Author keys retain the original name-based fallback when a "
@@ -368,7 +368,7 @@ def author_fingerprint_table(author_summary, impact_short="MNCS", top_n=24):
          for col, label, fmt in specs},
         index=pd.Index(selected.author_name.fillna("").to_numpy(), name="Author"))
     caption = (f"Multidimensional profiles of the {len(selected)} highest-ranked authors by "
-               "the composite UK Biobank influence score, 2015-2025, listed in rank order. "
+               f"the composite UK Biobank influence score, {P.ANALYSIS_MIN}-{P.ANALYSIS_MAX}, listed in rank order. "
                f"Mean {impact_short} is the author's mean field- and year-normalised "
                "citation score. Fractional papers, citations and top-decile credit divide "
                "each paper equally among its authors; top-decile credit uses "
@@ -440,7 +440,7 @@ def disciplinary_composition(analysis_papers, for_long, TOP_N=15, *, ax=None):
     _table(fig, "fig01_disciplinary_composition.csv",
            discipline_summary.sort_values("fractional_paper_count", ascending=False))
     return _finish(fig, "Pooled disciplinary composition of Showcase+ publications, "
-                   "2013-2025. Each paper contributes equally across its assigned four-digit "
+                   f"{ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR}. Each paper contributes equally across its assigned four-digit "
                    "Fields of Research. Bars show the 15 largest fields; percentages use "
                    "all included publications, including unclassified papers, as denominator. "
                    + P.acronym_key(discipline_plot.for_name))
@@ -472,13 +472,13 @@ def cumulative_citation_stock(analysis_papers, *, ax=None):
         ax.plot(yearly.year, yearly[column], color=S.palette(color), lw=S.stroke("line"), marker="o",
                 ms=7, markeredgecolor="black", markeredgewidth=S.stroke("edge"), label=name)
     ax.set(xlim=(yearly.year.min(), yearly.year.max()), ylim=(0, 103),
-           xlabel="Publication year", ylabel="Cumulative share of 2013-2025 total (%)")
+           xlabel="Publication year", ylabel=f"Cumulative share of {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR} total (%)")
     ax.set_xticks(S.year_ticks(yearly.year.min(), yearly.year.max(), 3))
     ax.yaxis.set_major_formatter(mticker.PercentFormatter(100))
     S.black_legend(ax, loc="upper left")
     _table(fig, "fig02_cumulative_output_and_citation_stock.csv", yearly)
     return _finish(fig, "Cumulative shares of Showcase+ publications and their citation "
-                   "stock by publication year, 2013-2025. Citations are those recorded at "
+                   f"stock by publication year, {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR}. Citations are those recorded at "
                    "the data snapshot, assigned to the year of the cited paper; this is "
                    "not a historical time series of citations received in each year.")
 
@@ -524,7 +524,7 @@ def field_citation_stock(for_long, TOP_N=15, *, ax=None, cax=None):
     _table(fig, "fig04_field_citation_impact.csv",
            field_impact.sort_values("fractional_citations", ascending=False))
     return _finish(fig, "The 15 Fields of Research with the largest allocated citation "
-                   "stock among Showcase+ papers published in 2013-2025. Both papers and "
+                   f"stock among Showcase+ papers published in {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR}. Both papers and "
                    "their snapshot citations are divided equally across assigned four-digit "
                    "fields. Bar length shows citations and colour shows fractional publication "
                    "count, scaled to the observed range among the displayed fields. "
@@ -574,7 +574,7 @@ def citation_concentration(analysis_papers, *, ax=None):
     _table(fig, "fig05_citation_concentration_curve.csv", concentration)
     _table(fig, "fig05_citation_concentration_checkpoints.csv", checkpoint_table)
     return _finish(fig, "Concentration of snapshot citations across Showcase+ papers "
-                   "published in 2013-2025, ranked from most to least cited. Highlighted points "
+                   f"published in {ANALYSIS_START_YEAR}–{ANALYSIS_END_YEAR}, ranked from most to least cited. Highlighted points "
                    "mark the leading 1%, 5% and 10% of publications. The dashed diagonal "
                    "represents equal citation counts across papers.")
 
@@ -741,7 +741,7 @@ def citation_survival(paper_scores, *, ax=None):
     _table(fig, "fig07_normalised_citation_thresholds.csv", threshold_summary)
     years = paper_scores.loc[valid_metric.index, "year"] if "year" in paper_scores else None
     window = (f"{int(years.min())}-{int(years.max())}" if years is not None and len(years)
-              else "2015-2025")
+              else f"{P.ANALYSIS_MIN}-{P.ANALYSIS_MAX}")
     shares = ", ".join(f"{r.percent_at_or_above:.1f}% at or above {r.threshold:g}"
                        for r in visible.itertuples())
     return _finish(fig, "Exceedance distribution of the paper-level normalised citation "
