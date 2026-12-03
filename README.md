@@ -132,6 +132,7 @@ is silent; print a readable data summary when a notebook needs a status update.
 | `03_academic_impact` | how much of the world's work in a field is UK Biobank's, and does it land better? | [methodology](doc/03_academic_impact_methodology.md) · [report](doc/03_academic_impact_report.md) |
 | `04_non_academic` | what has it led to — trials, patents, policy, attention, collaboration? | [methodology](doc/04_non_academic_methodology.md) · [report](doc/04_non_academic_report.md) |
 | `05_authors` | who writes it, where, and with whom? | [report](doc/05_authors_report.md) *(partly superseded)* |
+| `06_bespoke_analysis` | six conference graphics on growth, scientific reach, clinical trials, patents and policy | [notebook](src/data_analysis/06_bespoke_analysis.ipynb) |
 
 Notebooks run in slug order; within a slug, in numeric order. Several are currently blocked
 or broken — [`doc/STATE.md`](doc/STATE.md) lists exactly which, and why.
@@ -181,6 +182,19 @@ With your analysis environment active:
 bash run_analysis_notebooks.sh --list   # preview filename order
 bash run_analysis_notebooks.sh          # run sequentially, continuing after failures
 ```
+
+To rebuild the UK Biobank conference graphics from the repository root, run
+`bash run_analysis_notebooks.sh --only 06_bespoke_analysis`. Notebook 06 uses the Python
+[data preparation](src/utils/data_analysis_06_bespoke_analysis_sources.py) and
+[figure functions](src/utils/data_analysis_06_bespoke_analysis_figures.py).
+For a batch export from Python, set `UKB_ANALYSIS_NOTEBOOK=06_bespoke_analysis` before
+importing the analysis helpers, then call the figure module’s `export_all()`.
+Notebook 06 defaults to
+1 December 2026 via `analysis_window.notebooks.06_bespoke_analysis.end_date` in
+`universal_settings.yml`. It reads the results of notebooks 01–05 for that window.
+An explicit `--end-date` overrides the conference default. Each graphic is saved
+as a vector PDF, a 300 dpi PNG and an SVG under the selected window in
+`figures/data_analysis/06_bespoke_analysis/`. The same directory contains a ZIP of all 18 files.
 
 Alternatively, select its interpreter with `PYTHON=/path/to/env/bin/python bash
 run_analysis_notebooks.sh`. The runner requires `nbclient`, `nbformat` and `ipykernel`

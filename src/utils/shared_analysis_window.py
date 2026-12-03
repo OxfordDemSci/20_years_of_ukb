@@ -6,34 +6,19 @@ filter before deriving metrics, fitting models, or selecting displayed records.
 
 from __future__ import annotations
 
-from datetime import date
 import os
-from pathlib import Path
 
 import pandas as pd
-import yaml
 
+if __package__:
+    from .shared_window_settings import configured_window, window_name
+else:
+    from shared_window_settings import configured_window, window_name
 
-def _configured_date(settings, key):
-    value = str(os.environ.get("UKB_ANALYSIS_" + key.upper(), settings[key]))
-    try:
-        parsed = date.fromisoformat(value)
-        if parsed.isoformat() != value:
-            raise ValueError(value)
-    except ValueError:
-        raise ValueError(f"Invalid analysis {key} {value!r}, expected YYYY-MM-DD") from None
-    return pd.Timestamp(parsed)
-
-
-_SETTINGS = Path(__file__).resolve().parents[2] / "universal_settings.yml"
-_window = yaml.safe_load(_SETTINGS.read_text())["analysis_window"]
-ANALYSIS_START_DATE = _configured_date(_window, "start_date")
-ANALYSIS_END_DATE = _configured_date(_window, "end_date")
-if ANALYSIS_START_DATE > ANALYSIS_END_DATE:
-    raise ValueError("Analysis start_date is later than end_date")
+ANALYSIS_START_DATE, ANALYSIS_END_DATE = configured_window(os.environ.get("UKB_ANALYSIS_NOTEBOOK"))
 ANALYSIS_START_YEAR = ANALYSIS_START_DATE.year
 ANALYSIS_END_YEAR = ANALYSIS_END_DATE.year
-WINDOW_NAME = f"{ANALYSIS_START_DATE.date()}_through_{ANALYSIS_END_DATE.date()}"
+WINDOW_NAME = window_name(ANALYSIS_START_DATE, ANALYSIS_END_DATE)
 WINDOW_LABEL = f"{ANALYSIS_START_DATE.date()} to {ANALYSIS_END_DATE.date()}"
 FIRST_FULL_YEAR = ANALYSIS_START_YEAR + int(ANALYSIS_START_DATE.dayofyear != 1)
 LAST_FULL_YEAR = ANALYSIS_END_YEAR - int(ANALYSIS_END_DATE.strftime("%m-%d") != "12-31")

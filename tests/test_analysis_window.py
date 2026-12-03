@@ -3,14 +3,25 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from utils.shared_analysis_window import filter_analysis_window
+from utils.shared_window_settings import configured_window
 
 
 class AnalysisWindowTests(unittest.TestCase):
+    def test_conference_default_and_explicit_cutoff(self):
+        settings = {"start_date": "2013-01-01", "end_date": "2025-12-31",
+                    "notebooks": {"06_bespoke_analysis": {"end_date": "2026-12-01"}}}
+        with patch("utils.shared_window_settings._WINDOW", settings), patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(configured_window("01_growth")[1], pd.Timestamp("2025-12-31"))
+            self.assertEqual(configured_window("06_bespoke_analysis")[1], pd.Timestamp("2026-12-01"))
+            os.environ["UKB_ANALYSIS_END_DATE"] = "2024-12-31"
+            self.assertEqual(configured_window("06_bespoke_analysis")[1], pd.Timestamp("2024-12-31"))
+
     def test_partial_window_and_scoped_outputs_in_a_new_kernel(self):
         root = Path(__file__).resolve().parents[1]
         env = dict(os.environ, PYTHONPATH=str(root / "src"),

@@ -37,8 +37,7 @@ for key in ("start_date", "end_date"):
     if getattr(args, key) is not None:
         os.environ["UKB_ANALYSIS_" + key.upper()] = getattr(args, key)
 sys.path.insert(0, str(root / "src"))
-from utils.shared_paths import OUTPUT
-print(f"Analysis outputs: {OUTPUT.relative_to(root)}", flush=True)
+from utils.shared_window_settings import configured_window, window_name
 notebooks = sorted(args.notebook_dir.resolve().glob("*.ipynb"))
 if not notebooks:
     parser.error(f"no notebooks found in {args.notebook_dir}")
@@ -55,9 +54,12 @@ if args.only:
     notebooks = [path for path in notebooks if path.name in requested]
 if args.timeout != -1 and args.timeout <= 0:
     parser.error("--timeout must be -1 or a positive number")
+outputs = {p: root / "output" / window_name(*configured_window(p.stem)) for p in notebooks}
+for output in dict.fromkeys(outputs.values()):
+    print(f"Analysis outputs: {output.relative_to(root)}", flush=True)
 if args.list:
     for number, path in enumerate(notebooks, 1):
-        print(f"{number:02d}. {path.name}")
+        print(f"{number:02d}. {path.name} ({outputs[path].name})")
     sys.exit(0)
 
 try:
@@ -70,10 +72,11 @@ except ImportError as exc:
           file=sys.stderr)
     sys.exit(2)
 
-runs = OUTPUT / "notebook_runs"
-runs.mkdir(parents=True, exist_ok=True)
-run_dir = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=runs))
-summary = run_dir / "summary.csv"
+run_dirs = {}
+for output in dict.fromkeys(outputs.values()):
+    runs = output / "notebook_runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    run_dirs[output] = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=runs))
 rows = []
 ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 use_colour = sys.stdout.isatty() and "NO_COLOR" not in os.environ
@@ -83,13 +86,13 @@ def report(status, message):
     label = f"\033[{colour}m{status}\033[0m" if use_colour else status
     print(f"[{label}] {message}", flush=True)
 
-def save_summary():
-    with summary.open("w", newline="") as handle:
+def save_summary(run_dir):
+    with (run_dir / "summary.csv").open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=[
             "status", "notebook", "seconds", "error", "log", "executed_notebook",
         ])
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(row for row in rows if Path(row["log"]).parent == run_dir)
 
 # A temporary kernelspec ensures notebook kernels use THIS interpreter, even if
 # a globally registered 'python3' kernel points to a different environment.
@@ -104,6 +107,7 @@ with tempfile.TemporaryDirectory(prefix="ukb-notebook-kernel-") as kernel_root:
         kernel_root, os.environ.get("JUPYTER_PATH"),
     ]))
     for number, path in enumerate(notebooks, 1):
+        run_dir = run_dirs[outputs[path]]
         log_path = run_dir / f"{path.stem}.log"
         executed_path = run_dir / path.name
         started = time.monotonic()
@@ -132,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix="ukb-notebook-kernel-") as kernel_root:
                     on_cell_start=cell_started,
                 )
                 with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-                    client.execute()
+                    client.execute(env=dict(os.environ, UKB_ANALYSIS_NOTEBOOK=path.stem))
                 # Even explicitly error-tolerant notebook cells must be reported.
                 errors = [o for c in notebook.cells for o in c.get("outputs", [])
                           if o.output_type == "error"]
@@ -164,7 +168,7 @@ with tempfile.TemporaryDirectory(prefix="ukb-notebook-kernel-") as kernel_root:
         rows.append(dict(status=status, notebook=path.name, seconds=elapsed, error=error,
                          log=str(log_path),
                          executed_notebook=str(executed_path) if notebook is not None else ""))
-        save_summary()
+        save_summary(run_dir)
         brief_error = textwrap.shorten(
             error.replace(str(root) + os.sep, ""), width=180, placeholder="…",
         )
@@ -177,7 +181,10 @@ counts = {status: sum(row["status"] == status for row in rows)
 totals = f"{counts['PASS']} passed, {counts['FAIL']} failed"
 if counts["INTERRUPTED"]:
     totals += f", {counts['INTERRUPTED']} interrupted, {len(notebooks) - len(rows)} not run"
-print(f"\n{totals}.\nLogs and summary.csv: {run_dir.relative_to(root)}", flush=True)
+print(f"\n{totals}.", flush=True)
+for run_dir in run_dirs.values():
+    if (run_dir / "summary.csv").exists():
+        print(f"Logs and summary.csv: {run_dir.relative_to(root)}", flush=True)
 if any(row["status"] == "INTERRUPTED" for row in rows):
     sys.exit(130)
 sys.exit(1 if any(row["status"] == "FAIL" for row in rows) else 0)
